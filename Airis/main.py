@@ -687,6 +687,10 @@ def tts_worker():
         text_parts.clear()
         if plain_text:
             OUTPUT.write("stdout", plain_text, end='')
+            ProtocolRouter.Runtime.emit(
+                event="tts/subtitle_chunk",
+                data={"content": plain_text}
+            )
 
 async def game_message_handler(client_id, message):
     session = ProtocolRouter.Game.sessions.get(client_id)
