@@ -9,6 +9,7 @@ commands:
     /help   :   获取命令提示
     /clear  :   清除终端文本
     /events :   查看已注册路由清单
+    /get <resource> :   获取资源信息
     /check <path>   :   查看路径状态
     /mute <path> ...    :   屏蔽事件
     /unmute <path> ...  :   取消屏蔽事件
@@ -265,11 +266,16 @@ class App:
 
     def submit(self, line):
         if line.startswith("/"):
-            command = line[1:].split(None, 1)[0].lower()
+            parts = line[1:].split(None, 1)
+            command = parts[0].lower()
+            args = parts[1:] if len(parts) > 1 else []
             if command in ("clear"):
                 self.clear_output()
             elif command in ("help"):
                 self.emit(HELP_TEXT, "#4ec9b0")
+            elif command in ("get"):
+                resource = args[0]
+                self.submit(f'get {{"resource": "{resource}"}} {{}}')
             elif not self.router.handle_command(line):
                 self.emit(f"unknown command: /{command}\n", "#f44747")
             return
@@ -370,6 +376,14 @@ class App:
         sub_event = path[1] if len(path) > 1 else ""
         if sub_event == "info":
             self.emit(f"[DEBUG] info: {data}, t={meta}\n", "#808080")
+
+    @route("runtime/**")
+    def on_runtime(self, path, data, meta):
+        sub_event = path[1] if len(path) > 1 else ""
+        if sub_event == "get_results":
+            payload = data if isinstance(data, dict) else {}
+            resource = str(payload.get("resource")).replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r")
+            self.emit(f"{resource}\n", color= "#3886D3")
 
 if __name__ == "__main__":
     App().run()

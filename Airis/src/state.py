@@ -9,6 +9,7 @@ class State:
             self.unread_events: list = []
             self.response_events: list = []
             self.context_lock = threading.Lock()
+            self.current_messages = None
 
     class Env:
         def __init__(self):

@@ -196,6 +196,10 @@ class Agent:
                     tools, tool_map, tool_choice = self.collect_tools(
                         tasks, force_action_pending
                     )
+                    with STATE.agent.context_lock:
+                        STATE.agent.current_messages = [
+                            message.copy() for message in messages
+                        ]
                     result = self.stream_llm_response(messages, tools, tool_choice, tasks)
                     if result is None or INTERRUPT.is_interrupted():
                         break
@@ -761,6 +765,21 @@ def runtime_message_handler(client_id, message):
     event = message.get("event").split('/')
     data = message.get("data")
     meta = message.get("meta")
+
+    if event[0] == "get":
+        path = data.get("resource")
+        if path == "prompts":
+            with STATE.agent.context_lock:
+                prompts = STATE.agent.current_messages
+            ProtocolRouter.Runtime.emit(
+                event="runtime/get_results",
+                data={"resource": prompts}
+            )
+        else:
+            ProtocolRouter.Runtime.emit(
+                event="runtime/get_results",
+                data={"resource": f"unknown resource: {path}"}
+            )
 
 
 if __name__ == '__main__':
