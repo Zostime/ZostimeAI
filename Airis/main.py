@@ -101,6 +101,9 @@ class InterruptManager:
             priority="critical",
         )
 
+    def flag(self):
+        self.event.set()
+
     def clear(self):
         self.event.clear()
 
@@ -112,10 +115,12 @@ class InterruptManager:
             if ENABLE_STT:
                 STT.detect()
                 self.trigger()
+                AGENT.interrupt()
                 self.handle_user_input()
             else:
                 keyboard.wait("ctrl+f1")
                 self.trigger()
+                AGENT.interrupt()
                 self.handle_user_input()
 
     @staticmethod
@@ -155,9 +160,17 @@ class Agent:
             "response_events": [],
         }
 
+        self._cancel = threading.Event()
         self.llm_task_lock = threading.Lock()
         
         threading.Thread(target=self.environmental_assessment, daemon=True).start()
+
+    def interrupt(self):
+        """中断 LLM 工具链"""
+        self._cancel.set()
+
+    def is_interrupted(self) -> bool:
+        return self._cancel.is_set()
 
     def filter_memory_content(self, content: str) -> str:
         filtered_content = content
@@ -173,6 +186,7 @@ class Agent:
     def main(self, tasks):
         """接受 tasks 并处理 LLM + func_call 请求"""
         with self.llm_task_lock:
+            self._cancel.clear()
             if isinstance(tasks, dict):
                 tasks = [tasks]
 
@@ -201,7 +215,7 @@ class Agent:
                             message.copy() for message in messages
                         ]
                     result = self.stream_llm_response(messages, tools, tool_choice, tasks)
-                    if result is None or INTERRUPT.is_interrupted():
+                    if result is None or self.is_interrupted():
                         break
 
                     tool_calls = result.get("tool_calls") or []
@@ -226,7 +240,7 @@ class Agent:
                             )
                             persisted_force_sessions.update(new_force_sessions)
 
-                    if INTERRUPT.is_interrupted():
+                    if self.is_interrupted():
                         break
 
                     TTS.finished()
@@ -440,7 +454,7 @@ class Agent:
                 continue
 
             memory = (
-                f"已完成来自{task['source']}的强制动作请求。\n"
+                f"已完成来自{task['source']}的强制动作请求\n"
                 f"游戏状态:\n{task.get('state', '')}\n"
                 f"动作要求:\n{task['content']}"
             )
@@ -504,9 +518,10 @@ class Agent:
             stream_data["sources"] = sources
         response = ""
 
+        contents = [task["content"] for task in tasks]
         ProtocolRouter.Runtime.emit(
             event="llm/stream_start",
-            data=stream_data
+            data={"sources": sources, "contents": contents}
         )
         try:
             generator = LLM.chat_stream(
@@ -518,7 +533,7 @@ class Agent:
             sentence_endings = (".", "。", "!", "！", "?", "？", "\n")
 
             while True:
-                if INTERRUPT.is_interrupted():
+                if self.is_interrupted():
                     generator.close()
                     return None
 
@@ -583,7 +598,7 @@ class Agent:
     def execute_tool_calls(self, tool_calls, tool_map, messages):
         successful_sessions = set()
         for tool_call in tool_calls:
-            if INTERRUPT.is_interrupted():
+            if self.is_interrupted():
                 break
 
             try:
@@ -619,7 +634,8 @@ class Agent:
                             "name": real_name,
                             "data": json.dumps(tool_call.get("arguments", {}))
                         }
-                    }
+                    },
+                    is_cancelled=self.is_interrupted
                 )
 
                 if result.get("success"):
@@ -665,14 +681,17 @@ def llm_worker():
 
             elif priority == "medium":
                 TTS.sentence_boundary_idle.wait()
-                TTS.interrupt()
+                if not INTERRUPT.is_interrupted():
+                    INTERRUPT.trigger()
 
             elif priority == "high":
                 TTS.word_boundary_idle.wait()
-                TTS.interrupt()
+                if not INTERRUPT.is_interrupted():
+                    INTERRUPT.trigger()
 
             elif priority == "critical":
-                TTS.interrupt()
+                if not INTERRUPT.is_interrupted():
+                    INTERRUPT.trigger()
                 
             AGENT.main(tasks)
 
@@ -739,6 +758,7 @@ async def game_message_handler(client_id, message):
 
         session.forced_action_names = list(action_names)
 
+        AGENT.interrupt()   # 中断 LLM
         ProtocolRouter.event_bus.emit(
             event_type="input",
             data={
