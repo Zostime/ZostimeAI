@@ -741,6 +741,9 @@ async def game_message_handler(client_id, message):
                     f"[应该回复]{context_event}"
                 )
 
+        if message:
+            MEMORY.add_memory(message, Agent.game_memory_id(game))
+
     elif command == "actions/register":
         for act in data.get("actions", []):
             session.registered_actions[act["name"]] = act
