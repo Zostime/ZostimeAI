@@ -9,6 +9,8 @@ import inspect
 import json
 import time
 
+INTERRUPTED_TIMEOUT = 0.1
+
 
 def _expand_json_strings(value):
     if isinstance(value, dict):
@@ -241,7 +243,7 @@ class ProtocolRouter:
 
     class Game:
         sessions: Dict[int, 'ProtocolRouter.Game.Session'] = {}  # client_id -> Session
-
+        
         class Session:
             def __init__(self, client_id: int, websocket: WebSocketServerProtocol):
                 self.client_id = client_id
@@ -302,7 +304,7 @@ class ProtocolRouter:
                 )
 
         @staticmethod
-        def run_action(session, data):
+        def run_action(session, data, is_cancelled=None):
             async def _action_worker():
                 action_id = data["data"]["id"]
 
@@ -317,7 +319,21 @@ class ProtocolRouter:
                     data=data
                 )
 
-                return await future
+                # is_cancelled = None 时保持原行为无限等待
+                if is_cancelled is None:
+                    return await future
+
+                # 轮询等待回传 action/result, 可被打断
+                while True:
+                    if is_cancelled():
+                        session.pending_actions.pop(action_id, None)
+                        return {"success": False, "message": "interrupted"}
+                    try:
+                        return await asyncio.wait_for(
+                            asyncio.shield(future), timeout=INTERRUPTED_TIMEOUT
+                        )
+                    except asyncio.TimeoutError:
+                        continue
 
             return asyncio.run_coroutine_threadsafe(
                 _action_worker(),
