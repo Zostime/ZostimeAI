@@ -67,12 +67,7 @@ class TTSClient(ProviderCallbacks):
         self.provider = create_provider(self, self.config)
         self.sample_rate = self.provider.sample_rate
 
-        self.player = sd.OutputStream(
-            samplerate=self.sample_rate,
-            channels=1,
-            dtype='int16'
-        )
-        self.player.start()
+        self._build_player()
 
         self.player_thread = threading.Thread(target=self._player_worker, daemon=True)
         self.synth_thread = threading.Thread(target=self._synth_worker, daemon=True)
@@ -80,6 +75,15 @@ class TTSClient(ProviderCallbacks):
         self.player_thread.start()
         self.synth_thread.start()
         self.subtitle_thread.start()
+
+    def _build_player(self):
+        """用当前系统默认输出设备创建并启动音频流"""
+        self.player = sd.OutputStream(
+            samplerate=self.sample_rate,
+            channels=1,
+            dtype='int16'
+        )
+        self.player.start()
 
     # Provider Callbacks
 
@@ -439,13 +443,21 @@ class TTSClient(ProviderCallbacks):
                             self.player.start()
                         break
                     except Exception as e:
-                        if attempt == 4:
-                            self.logger.error(
-                                f"Error reopening audio stream after retries: {e}"
-                            )
-                            player_ready = False
-                        else:
-                            time.sleep(0.1 * (attempt + 1))
+                        self.logger.warning(f"音频流重开失败(第{attempt+1}次), 尝试重建设备: {e}")
+                        try:
+                            self.player.close()        # 关掉失效的旧流
+                        except Exception:
+                            pass
+                        try:
+                            self._build_player()       # 用新默认设备重建
+                            self.logger.info("音频设备已重建")
+                            break
+                        except Exception as re_e:
+                            if attempt == 4:
+                                self.logger.error(f"Error reopening audio stream after retries: {re_e}")
+                                player_ready = False
+                            else:
+                                time.sleep(0.2 * (attempt + 1))
 
         self._drain_queue(self.audio_queue)
         self._drain_queue(self.text_queue)

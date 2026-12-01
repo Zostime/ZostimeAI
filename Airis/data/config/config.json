@@ -51,7 +51,7 @@
   "memory": {
     "note": {
       "path": "data/memories/note",
-      "max_char": 256
+      "max_char": 512
     },
     "stm": {
       "limit": 20,
