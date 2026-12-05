@@ -6,6 +6,9 @@ import time
 import json
 import sys
 from html.parser import HTMLParser
+import textwrap
+import os
+import psutil
 
 from src.core.prompts.manager import PromptBuilder
 from src.core.memory.manager import MemoryManager
@@ -165,24 +168,6 @@ class Agent:
         
         threading.Thread(target=self.environmental_assessment, daemon=True).start()
 
-    def interrupt(self):
-        """中断 LLM 工具链"""
-        self._cancel.set()
-
-    def is_interrupted(self) -> bool:
-        return self._cancel.is_set()
-
-    def filter_memory_content(self, content: str) -> str:
-        filtered_content = content
-        if self.memory_filter_ssml:
-            text_parts = []
-            parser = HTMLParser(convert_charrefs=True)
-            parser.handle_data = text_parts.append
-            parser.feed(content)
-            parser.close()
-            filtered_content = "".join(text_parts)
-        return filtered_content
-
     def main(self, tasks):
         """接受 tasks 并处理 LLM + func_call 请求"""
         with self.llm_task_lock:
@@ -324,6 +309,24 @@ class Agent:
                 }
             else:
                 time.sleep(0.1)
+
+    def interrupt(self):
+        """中断 LLM 工具链"""
+        self._cancel.set()
+
+    def is_interrupted(self) -> bool:
+        return self._cancel.is_set()
+
+    def filter_memory_content(self, content: str) -> str:
+        filtered_content = content
+        if self.memory_filter_ssml:
+            text_parts = []
+            parser = HTMLParser(convert_charrefs=True)
+            parser.handle_data = text_parts.append
+            parser.feed(content)
+            parser.close()
+            filtered_content = "".join(text_parts)
+        return filtered_content
 
     @staticmethod
     def game_memory_id(game_name: str) -> str:
@@ -791,18 +794,27 @@ def runtime_message_handler(client_id, message):
 
     if event[0] == "get":
         path = data.get("resource")
+
+        def _get_result(resourse):
+            ProtocolRouter.Runtime.emit(
+                event="runtime/get_results",
+                data={"resource": resourse}
+            )
+
         if path == "prompts":
             with STATE.agent.context_lock:
                 prompts = STATE.agent.current_messages
-            ProtocolRouter.Runtime.emit(
-                event="runtime/get_results",
-                data={"resource": prompts}
+            _get_result(prompts)
+        elif path == "system":
+            process = psutil.Process(os.getpid())
+            _get_result(textwrap.dedent(f"""\
+                usage info: 
+                    CPU: {process.cpu_percent(interval=1)}%
+                    RAM: {process.memory_info().rss / 1024**2:.2f} MB
+            """)
             )
         else:
-            ProtocolRouter.Runtime.emit(
-                event="runtime/get_results",
-                data={"resource": f"unknown resource: {path}"}
-            )
+            _get_result(f"unknown resource: {path}")
 
 
 if __name__ == '__main__':
