@@ -189,7 +189,7 @@ class App:
     def __init__(self):
         self.setup_dpi()
         self.root = tk.Tk()
-        self.root.title("runtime")
+        self.root.title("Console")
         self.root.geometry("960x620")
         self.root.configure(bg="#1e1e1e")
         self.configured_colors = set()
