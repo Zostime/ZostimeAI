@@ -813,6 +813,11 @@ def runtime_message_handler(client_id, message):
                     RAM: {process.memory_info().rss / 1024**2:.2f} MB
             """)
             )
+        elif path == "games":
+            _get_result("".join(
+                f"- {session.game_name} (client_id: {client_id})\n"
+                for client_id, session in ProtocolRouter.Game.sessions.items()
+            ))
         else:
             _get_result(f"unknown resource: {path}")
 
