@@ -104,9 +104,6 @@ class InterruptManager:
             priority="critical",
         )
 
-    def flag(self):
-        self.event.set()
-
     def clear(self):
         self.event.clear()
 
@@ -165,6 +162,8 @@ class Agent:
 
         self._cancel = threading.Event()
         self.llm_task_lock = threading.Lock()
+
+        self.global_games: list[str] = []
         
         threading.Thread(target=self.environmental_assessment, daemon=True).start()
 
@@ -485,6 +484,7 @@ class Agent:
                 forced_actions.setdefault(session_id, set()).update(action_names)
 
         for session in ProtocolRouter.Game.sessions.values():
+            is_global = session.game_name in self.global_games
             for action in session.registered_actions.values():
                 allowed_names = forced_actions.get(session.client_id)
                 if forced_actions and (
@@ -505,8 +505,10 @@ class Agent:
                     }
                 })
                 tool_map[safe_name] = (session, action["name"])
+                if not is_global:
+                    game_tool_count += 1
 
-        if forced_actions and not tools:
+        if forced_actions and game_tool_count == 0:
             raise ValueError("force_action task has no registered action names")
 
         tool_choice = (
@@ -859,6 +861,7 @@ if __name__ == '__main__':
         threading.Thread(target=tts_worker, daemon=True).start()
 
         AGENT = Agent()
+        AGENT.global_games = ["note"]
 
         LOGGER.logger.info("初始化完成")
         threading.Event().wait()  # loop
