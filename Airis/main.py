@@ -163,7 +163,7 @@ class Agent:
         self._cancel = threading.Event()
         self.llm_task_lock = threading.Lock()
 
-        self.global_games: list[str] = []
+        self.builtin_tools: set[str] = set()
         
         threading.Thread(target=self.environmental_assessment, daemon=True).start()
 
@@ -469,6 +469,7 @@ class Agent:
         tools = []
         tool_map = {}
         forced_actions = {}
+        game_tool_count = 0
 
         for task_index, task in enumerate(tasks):
             if task.get("type") == "force_action":
@@ -484,10 +485,10 @@ class Agent:
                 forced_actions.setdefault(session_id, set()).update(action_names)
 
         for session in ProtocolRouter.Game.sessions.values():
-            is_global = session.game_name in self.global_games
+            is_builtin = session.game_name in self.builtin_tools
             for action in session.registered_actions.values():
                 allowed_names = forced_actions.get(session.client_id)
-                if forced_actions and (
+                if not is_builtin and forced_actions and (
                     allowed_names is None or action["name"] not in allowed_names
                 ):
                     continue
@@ -505,7 +506,7 @@ class Agent:
                     }
                 })
                 tool_map[safe_name] = (session, action["name"])
-                if not is_global:
+                if not is_builtin:
                     game_tool_count += 1
 
         if forced_actions and game_tool_count == 0:
@@ -861,7 +862,7 @@ if __name__ == '__main__':
         threading.Thread(target=tts_worker, daemon=True).start()
 
         AGENT = Agent()
-        AGENT.global_games = ["note"]
+        AGENT.builtin_tools.add("note")
 
         LOGGER.logger.info("初始化完成")
         threading.Event().wait()  # loop
