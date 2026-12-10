@@ -220,6 +220,7 @@ class LLMClient:
                 'tools': kwargs.get('tools', None),
                 'tool_choice': kwargs.get('tool_choice', "auto"),
                 'response_format': kwargs.get('response_format', {"type": "text"}),
+                'stream_options': kwargs.get('stream_options', {}),
                 'stream': True
             }
 

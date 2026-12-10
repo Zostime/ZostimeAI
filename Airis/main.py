@@ -202,6 +202,18 @@ class Agent:
                     if result is None or self.is_interrupted():
                         break
 
+                    tokens_used = result.get("tokens_used")
+                    if tokens_used is None:
+                        LOGGER.logger.warning("本次请求输入/输出 token 数不可用")
+                    else:
+                        ProtocolRouter.Runtime.emit(
+                            event="llm/usage",
+                            data={
+                                "prompt_tokens": tokens_used.prompt_tokens,
+                                "completion_tokens": tokens_used.completion_tokens,
+                            }
+                        )
+
                     tool_calls = result.get("tool_calls") or []
                     if not tool_calls:
                         break
@@ -385,6 +397,7 @@ class Agent:
             with STATE.agent.context_lock:
                 context_events = STATE.agent.unread_events.copy()
 
+        events_text = "\n".join(f"- {e}" for e in context_events) if context_events else "(无 context)"
         system_prompt = PROMPT.build(profile="main", context={
             "system.md": {},
             "personality.md": {},
@@ -393,7 +406,7 @@ class Agent:
             },
             "runtime_state.md": {
                 "current_time": datetime.datetime.now(),
-                "unread_events": context_events,
+                "unread_events": events_text,
             }
         })
 
@@ -533,7 +546,8 @@ class Agent:
             generator = LLM.chat_stream(
                 messages=messages,
                 tools=tools if ENABLE_TOOLS else None,
-                tool_choice=tool_choice
+                tool_choice=tool_choice,
+                stream_options={"include_usage": True}
             )
             buffer = ""
             sentence_endings = (".", "。", "!", "！", "?", "？", "\n")
@@ -739,12 +753,13 @@ async def game_message_handler(client_id, message):
     elif command == "context":
         message = data.get("message", "")
         silent = data.get("silent", True)
-        context_event = f"来自{game}的msg:{message}"
+        prefix = "[可回应] " if not silent else ""
+        context_event = f"{prefix}来自{game}的msg:{message}"
         with ProtocolRouter.state.agent.context_lock:
             ProtocolRouter.state.agent.unread_events.append(context_event)
             if not silent:
                 ProtocolRouter.state.agent.response_events.append(
-                    f"[应该回复]{context_event}"
+                    f"[应该回复]来自{game}的msg:{message}"
                 )
 
         if message:

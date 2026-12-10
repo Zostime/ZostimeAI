@@ -348,6 +348,10 @@ class App:
             self.emit(f"\nLLM stream ended: {data}\n", "#4ec9b0")
         elif sub_event == "tool_call":
             self.emit(f"Tool call: {data}\n", "#4ec9b0")
+        elif sub_event == "usage":
+            prompt_tokens = data.get("prompt_tokens")
+            completion_tokens = data.get("completion_tokens")
+            self.emit(f"LLM usage: I: {prompt_tokens} tokens, O: {completion_tokens} tokens\n")
 
     @route("tts/**")
     def on_tts(self, path, data, meta):
