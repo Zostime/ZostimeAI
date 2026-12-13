@@ -1,6 +1,7 @@
 {
   "system": {
-    "websocket_url": "ws://localhost:8000"
+    "websocket_url": "ws://localhost:8000",
+    "max_unread_events": 50
   },
   "llm": {
     "temperature": 1.0,
@@ -11,10 +12,10 @@
     "tool_choice": "auto"
   },
   "tts": {
-    "provider": "azure",
+    "provider": "edge",
     "voice": "zh-CN-XiaoyiNeural",
     "lang": "zh-CN",
-    "pitch": "+5%",
+    "pitch": "+10Hz",
     "rate": "+0%",
     "volume": "+100%"
   },
@@ -51,7 +52,7 @@
   "memory": {
     "note": {
       "path": "data/memories/note",
-      "max_char": 512
+      "max_char": 2048
     },
     "stm": {
       "limit": 20,

@@ -860,6 +860,9 @@ if __name__ == '__main__':
         PROMPT = PromptBuilder()
 
         STATE = State()
+        STATE.agent.unread_events = queue.Queue(
+            maxsize=CONFIG.get_json("system.max_unread_events")
+        )
         EVENT_BUS = EventBus(LOGGER.logger)
         EVENT_BUS.on("input", EventHandlers.input_handler)
         EVENT_BUS.on("interrupt", EventHandlers.interrupt_handler)
