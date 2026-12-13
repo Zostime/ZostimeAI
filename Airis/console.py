@@ -221,7 +221,12 @@ class App:
                                     insertbackground="#d4d4d4", font=FONT, relief="flat")
         self.input_entry.pack(side="left", fill="x", expand=True, ipady=6, padx=6, pady=4)
         self.input_entry.bind("<Return>", self.on_enter)
+        self.input_entry.bind("<Up>", self.on_history_up)
+        self.input_entry.bind("<Down>", self.on_history_down)
         self.input_entry.focus_set()
+        self.input_history = []
+        self.input_history_index = 0
+        self.input_history_draft = ""
 
         self.router = EventRouter(self.emit)
         self.router.bind(self)
@@ -277,9 +282,39 @@ class App:
         line = self.input_entry.get().strip()
         self.input_entry.delete(0, "end")
         if line:
+            self.input_history.append(line)
+            self.input_history_index = len(self.input_history)
+            self.input_history_draft = ""
             self.emit(f"> {line}\n", "#ce9178")
             self.submit(line)
+        else:
+            self.input_history_index = len(self.input_history)
+            self.input_history_draft = ""
         return "break"
+
+    def on_history_up(self, event=None):
+        if not self.input_history:
+            return "break"
+        if self.input_history_index == len(self.input_history):
+            self.input_history_draft = self.input_entry.get()
+        self.input_history_index = max(0, self.input_history_index - 1)
+        self._set_input_text(self.input_history[self.input_history_index])
+        return "break"
+
+    def on_history_down(self, event=None):
+        if self.input_history_index >= len(self.input_history):
+            return "break"
+        self.input_history_index += 1
+        line = (self.input_history[self.input_history_index]
+                if self.input_history_index < len(self.input_history)
+                else self.input_history_draft)
+        self._set_input_text(line)
+        return "break"
+
+    def _set_input_text(self, text):
+        self.input_entry.delete(0, "end")
+        self.input_entry.insert(0, text)
+        self.input_entry.icursor("end")
 
     def submit(self, line):
         if line.startswith("/"):
