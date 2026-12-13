@@ -27,8 +27,7 @@ class NoteManager:
             Action(
                 name="take_note",
                 description=(
-                    "将笔记写入持久笔记存储。默认追加；"
-                    "只有需要替换整份笔记时才指定 overwrite。"
+                    "将笔记追加到持久笔记存储，或删除包含指定内容的行。"
                 ),
                 schema={
                     "type": "object",
@@ -39,9 +38,9 @@ class NoteManager:
                         },
                         "mode": {
                             "type": "string",
-                            "enum": ["append", "overwrite", "remove"],
+                            "enum": ["append", "remove"],
                             "default": "append",
-                            "description": "append=追加, overwrite=整份覆盖, remove=删除包含 message 的行",
+                            "description": "append=追加, remove=删除包含 message 的行",
                         },
                     },
                     "required": ["message"],
@@ -59,10 +58,10 @@ class NoteManager:
                     content = data.get("message", data.get("content"))
                     mode = data.get("mode", "append")
 
-                    if mode not in ("append", "overwrite", "remove"):
+                    if mode not in ("append", "remove"):
                         await client.send_action_result(
                             action_id, False,
-                            'error: "mode" 只支持 "append" / "overwrite" / "remove"'
+                            'error: "mode" 只支持 "append" / "remove"'
                         )
                     elif not isinstance(content, str):
                         await client.send_action_result(
@@ -77,20 +76,19 @@ class NoteManager:
                                 f.write("\n".join(kept) + "\n")
                         await client.send_action_result(action_id, True, f"removed {removed} line(s)")
                     else:
-                        existing_content = self.read() if mode == "append" else ""
-                        updated_content = existing_content + content + "\n"
+                        updated_content = self.read() + content + "\n"
                         content_length = len(updated_content)
                         if content_length > self.max_char:
                             await client.send_action_result(
                                 action_id,
                                 False,
-                                f"error: 内容超过最大长度限制 ({self.max_char} 字符, 尝试减少字数或者选择覆盖)"
+                                f"error: 内容超过最大长度限制 ({self.max_char} 字符, 请减少字数或先删除旧内容)"
                             )
                             return
 
                         with open(
                                 os.path.join(self.file_path, "note.txt"),
-                                "a" if mode == "append" else "w",
+                                "a",
                                 encoding="utf-8"
                         ) as f:
                             f.write(content + "\n")
