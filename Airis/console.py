@@ -233,6 +233,7 @@ class App:
         def write():
             self.console_log.write(text)
             self.console_log.flush()
+            was_at_bottom = self.output_view.yview()[1] >= 1.0
             self.output_view.configure(state="normal")
             if color:
                 if color not in self.configured_colors:
@@ -244,7 +245,8 @@ class App:
             line_count = int(self.output_view.index("end-1c").split(".")[0])
             if line_count > MAX_LINES:
                 self.output_view.delete("1.0", f"{line_count - MAX_LINES}.0")
-            self.output_view.see("end")
+            if was_at_bottom:
+                self.output_view.see("end")
             self.output_view.configure(state="disabled")
 
         self.root.after(0, write)
