@@ -8,7 +8,6 @@ class State:
             self.memory: str = "无相关记忆"
             self.idle: bool = True
             self.unread_events: queue.Queue
-            self.response_events: list = []
             self.context_lock = threading.Lock()
             self.current_messages = None
 

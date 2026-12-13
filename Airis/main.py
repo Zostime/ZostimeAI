@@ -60,7 +60,7 @@ class EventHandlers:
             data['content'],
             source=(
                 data["source"]
-                if data.get("type") == "force_action"
+                if data.get("type") in ("force_action", "context")
                 else None
             ),
         )
@@ -173,7 +173,6 @@ class Agent:
             STATE.agent.idle = False
             with STATE.agent.context_lock:
                 context_events = list(STATE.agent.unread_events.queue)
-                response_events = STATE.agent.response_events.copy()
             try:
                 messages = self.build_conversation_messages(tasks, context_events)
                 force_action_pending = any(
@@ -249,7 +248,6 @@ class Agent:
                         for _ in context_events:
                             STATE.agent.unread_events.get_nowait()
                             STATE.agent.unread_events.task_done()
-                        del STATE.agent.response_events[:len(response_events)]
                     TTS.finished()
                     TTS.player_idle.wait()
                 finally:
@@ -259,10 +257,9 @@ class Agent:
         """空闲时若有待处理输入直接唤醒Main LLM, 否则积累输入"""
         while True:
             with STATE.agent.context_lock:
-                response_events = STATE.agent.response_events.copy()
                 pending_inputs = list(self.pending_inputs.queue)
 
-            if STATE.agent.idle and (pending_inputs or response_events):
+            if STATE.agent.idle and pending_inputs:
                 ProtocolRouter.Runtime.emit(
                     event="debug/info", data=f"triggle main LLM"
                 )
@@ -711,20 +708,29 @@ async def game_message_handler(client_id, message):
     elif command == "context":
         message = data.get("message", "")
         silent = data.get("silent", True)
-        prefix = "[可回应] " if not silent else ""
-        context_event = f"{prefix}来自{game}的msg:{message}"
+        context_event = f"来自{game}的msg:{message}"
         agent_state = ProtocolRouter.state.agent
         with agent_state.context_lock:
-            try:
-                agent_state.unread_events.put_nowait(context_event)
-            except queue.Full:
-                agent_state.unread_events.get_nowait()
-                agent_state.unread_events.task_done()
-                agent_state.unread_events.put_nowait(context_event)
-            if not silent:
-                agent_state.response_events.append(
-                    f"[应该回复]来自{game}的msg:{message}"
+            if not silent and TTS.player_idle.is_set() and STATE.agent.idle:
+                # 直接输入触发 Main LLM, 可能会回复此 context
+                ProtocolRouter.event_bus.emit(
+                    event_type="input",
+                    data={
+                        "type": "context",
+                        "source": game,
+                        "content": message,
+                        "ephemeral_context": False,
+                    },
+                    priority="low",
                 )
+            else:
+                # 直接添加进入背景信息 
+                try:
+                    agent_state.unread_events.put_nowait(context_event)
+                except queue.Full:
+                    agent_state.unread_events.get_nowait()
+                    agent_state.unread_events.task_done()
+                    agent_state.unread_events.put_nowait(context_event)
 
         if message:
             MEMORY.add_memory(message, Agent.game_memory_id(game))
@@ -800,6 +806,8 @@ def runtime_message_handler(client_id, message):
                 f"- {session.game_name} (client_id: {client_id})\n"
                 for client_id, session in ProtocolRouter.Game.sessions.items()
             ))
+        elif path == "note":
+            _get_result(MEMORY.note.read())
         else:
             _get_result(f"unknown resource: {path}")
 
