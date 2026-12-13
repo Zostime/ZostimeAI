@@ -155,17 +155,13 @@ class Agent:
     def __init__(self):
         self.memory_filter_ssml = True
         self.pending_inputs = queue.Queue()
-        self.last_env = {
-            "pending_inputs": list(self.pending_inputs.queue),
-            "response_events": [],
-        }
 
         self._cancel = threading.Event()
         self.llm_task_lock = threading.Lock()
 
         self.builtin_tools: set[str] = set()
         
-        threading.Thread(target=self.environmental_assessment, daemon=True).start()
+        threading.Thread(target=self.input_dispatcher, daemon=True).start()
 
     def main(self, tasks):
         """接受 tasks 并处理 LLM + func_call 请求"""
@@ -259,67 +255,27 @@ class Agent:
                 finally:
                     STATE.agent.idle = True
 
-    def environmental_assessment(self):
-        """积累 env 数据, Main LLM 处于空闲时 由 Environmental Assessment LLM 判断是否触发 Main LLM"""
+    def input_dispatcher(self):
+        """空闲时若有待处理输入直接唤醒Main LLM, 否则积累输入"""
         while True:
             with STATE.agent.context_lock:
                 response_events = STATE.agent.response_events.copy()
-            env = {
-                "pending_inputs": list(self.pending_inputs.queue),
-                "response_events": response_events,
-            }
+                pending_inputs = list(self.pending_inputs.queue)
 
-            env_changed = (env != self.last_env)
-            if STATE.agent.idle and env_changed:
-                ProtocolRouter.Runtime.emit(
-                    event="debug/info", data=f"env has changed"
-                )
-                
-                response = LLM.chat(
-                    messages=[
-                        {
-                            "role": "system", 
-                            "content": PROMPT.build(
-                             profile="environmental_assessment", 
-                             context={"environmental_assessment.md": {}}
-                            )
-                        },
-                        {
-                            "role": "user",
-                            "content": json.dumps(
-                                env,
-                                ensure_ascii=False
-                            )
-                        }
-                    ]
-                )
-                if response["full_content"].strip() == "IGNORE":
-                    self.last_env = env
-                    continue
-
+            if STATE.agent.idle and (pending_inputs or response_events):
                 ProtocolRouter.Runtime.emit(
                     event="debug/info", data=f"triggle main LLM"
                 )
 
                 tasks = []
-                for _ in range(len(env["pending_inputs"])):
+                for _ in range(len(pending_inputs)):
                     try:
                         tasks.append(self.pending_inputs.get_nowait())
                     except queue.Empty:
                         break
-
                 if not tasks:
-                    tasks = [{
-                        "source": "Airis",
-                        "content": "",
-                        "ephemeral_context": False
-                    }]
-
+                    tasks = [{"source": "Airis", "content": "", "ephemeral_context": False}]
                 self.main(tasks)
-                self.last_env = {
-                    "pending_inputs": [],
-                    "response_events": [],
-                }
             else:
                 time.sleep(0.1)
 
