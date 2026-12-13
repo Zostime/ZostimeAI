@@ -757,10 +757,16 @@ async def game_message_handler(client_id, message):
         silent = data.get("silent", True)
         prefix = "[可回应] " if not silent else ""
         context_event = f"{prefix}来自{game}的msg:{message}"
-        with ProtocolRouter.state.agent.context_lock:
-            ProtocolRouter.state.agent.unread_events.put(context_event)
+        agent_state = ProtocolRouter.state.agent
+        with agent_state.context_lock:
+            try:
+                agent_state.unread_events.put_nowait(context_event)
+            except queue.Full:
+                agent_state.unread_events.get_nowait()
+                agent_state.unread_events.task_done()
+                agent_state.unread_events.put_nowait(context_event)
             if not silent:
-                ProtocolRouter.state.agent.response_events.append(
+                agent_state.response_events.append(
                     f"[应该回复]来自{game}的msg:{message}"
                 )
 
