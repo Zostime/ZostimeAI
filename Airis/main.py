@@ -176,7 +176,7 @@ class Agent:
 
             STATE.agent.idle = False
             with STATE.agent.context_lock:
-                context_events = STATE.agent.unread_events.copy()
+                context_events = list(STATE.agent.unread_events.queue)
                 response_events = STATE.agent.response_events.copy()
             try:
                 messages = self.build_conversation_messages(tasks, context_events)
@@ -250,7 +250,9 @@ class Agent:
                 STATE.env.is_speaking = False
                 try:
                     with STATE.agent.context_lock:
-                        del STATE.agent.unread_events[:len(context_events)]
+                        for _ in context_events:
+                            STATE.agent.unread_events.get_nowait()
+                            STATE.agent.unread_events.task_done()
                         del STATE.agent.response_events[:len(response_events)]
                     TTS.finished()
                     TTS.player_idle.wait()
@@ -395,7 +397,7 @@ class Agent:
     def build_conversation_messages(self, tasks, context_events=None):
         if context_events is None:
             with STATE.agent.context_lock:
-                context_events = STATE.agent.unread_events.copy()
+                context_events = list(STATE.agent.unread_events.queue)
 
         events_text = "\n".join(f"- {e}" for e in context_events) if context_events else "(无 context)"
         system_prompt = PROMPT.build(profile="main", context={
@@ -756,7 +758,7 @@ async def game_message_handler(client_id, message):
         prefix = "[可回应] " if not silent else ""
         context_event = f"{prefix}来自{game}的msg:{message}"
         with ProtocolRouter.state.agent.context_lock:
-            ProtocolRouter.state.agent.unread_events.append(context_event)
+            ProtocolRouter.state.agent.unread_events.put(context_event)
             if not silent:
                 ProtocolRouter.state.agent.response_events.append(
                     f"[应该回复]来自{game}的msg:{message}"
