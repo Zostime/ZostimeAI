@@ -1,4 +1,6 @@
 import asyncio, fnmatch, json, re, sys, threading, time, tkinter as tk
+from datetime import datetime
+from pathlib import Path
 import websockets
 
 RUNTIME_URL = "ws://localhost:8000/runtime"
@@ -193,6 +195,13 @@ class App:
         self.root.geometry("960x620")
         self.root.configure(bg="#1e1e1e")
         self.configured_colors = set()
+        log_dir = Path(__file__).resolve().parent / "data" / "logs" / "console"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_name = f"console_{datetime.now():%Y%m%d_%H%M%S_%f}.log"
+        self.console_log = (log_dir / log_name).open(
+            "x", encoding="utf-8", newline=""
+        )
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         output_frame = tk.Frame(self.root, bg="#1e1e1e")
         output_frame.pack(fill="both", expand=True, padx=6, pady=(6, 3))
@@ -222,6 +231,8 @@ class App:
 
     def emit(self, text, color=None):
         def write():
+            self.console_log.write(text)
+            self.console_log.flush()
             self.output_view.configure(state="normal")
             if color:
                 if color not in self.configured_colors:
@@ -237,6 +248,10 @@ class App:
             self.output_view.configure(state="disabled")
 
         self.root.after(0, write)
+
+    def close(self):
+        self.console_log.close()
+        self.root.destroy()
 
     def clear_output(self):
         def clear():
