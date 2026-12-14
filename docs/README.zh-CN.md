@@ -32,8 +32,7 @@ ZostimeAI/
 │   │       │   ├─system.md         # 系统prompt
 │   │       │   ├─personality.md    # 人格prompt
 │   │       │   ├─memory.md         # 记忆prompt
-│   │       │   ├─runtime_state.md  # 运行时状态prompt
-│   │       │   └─environmental_assessment.md
+│   │       │   └─runtime_state.md  # 运行时状态prompt
 │   │       ├─tts/                  # TTS模块
 │   │       │   ├─__init__.py
 │   │       │   ├─client.py

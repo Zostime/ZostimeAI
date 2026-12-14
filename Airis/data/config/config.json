@@ -1,7 +1,7 @@
 {
   "system": {
     "websocket_url": "ws://localhost:8000",
-    "max_unread_events": 50
+    "max_unread_events": 20
   },
   "llm": {
     "temperature": 1.0,
@@ -43,9 +43,6 @@
         "src/core/prompts/personality.md",
         "src/core/prompts/memory.md",
         "src/core/prompts/runtime_state.md"
-      ],
-      "environmental_assessment": [
-        "src/core/prompts/environmental_assessment.md"
       ]
     }
   },
