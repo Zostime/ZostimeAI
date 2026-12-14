@@ -32,8 +32,7 @@ ZostimeAI/
 │   │       │   ├─system.md         # system prompt
 │   │       │   ├─personality.md    # personality prompt
 │   │       │   ├─memory.md         # memory prompt
-│   │       │   ├─runtime_state.md  # runtime state prompt
-│   │       │   └─environmental_assessment.md
+│   │       │   └─runtime_state.md  # runtime state prompt
 │   │       ├─tts/                  # TTS module
 │   │       │   ├─__init__.py
 │   │       │   ├─client.py
