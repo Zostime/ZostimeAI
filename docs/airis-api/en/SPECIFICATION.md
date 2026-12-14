@@ -149,6 +149,7 @@ This message forces Airis to execute one of the listed actions as soon as possib
         "query": string,
         "ephemeral_context": boolean?, // Defaults to false
         "priority": "low" | "medium" | "high" | "critical", // Defaults to "low"
+        "silent": boolean?, // Defaults to false
         "action_names": string[]
     }
 }
@@ -159,6 +160,7 @@ This message forces Airis to execute one of the listed actions as soon as possib
 - `query`: A plaintext message that tells Airis what she is currently supposed to be doing (e.g. `"It is now your turn. Please perform an action. If you want to use any items, you should use them before picking up the shotgun."`). **This information will be directly received by Airis.**
 - `ephemeral_context`: If `false`, the context provided in the `state` and `query` parameters will be remembered by Airis after the actions force is completed. If `true`, Airis will only remember it for the duration of the actions force.
 - `priority`: Determines how urgently Airis should respond to the action force when she is speaking. If Airis is not speaking, this setting has no effect. The default is `"low"`, which will cause Airis to wait until she finishes speaking before responding. `"medium"` causes her to finish her current utterance sooner. `"high"` prompts her to process the action force immediately, shortening her utterance and then responding. `"critical"` will interrupt her speech and make her respond at once. Use `"critical"` with caution, as it may lead to abrupt and potentially jarring interruptions.
+- `silent`: If `true`, Airis picks an action without saying anything out loud about it. Failed actions are still retried as usual, and `priority` still applies.
 - `action_names`: The names of the actions that Airis should choose from.
 
 ### Action Result

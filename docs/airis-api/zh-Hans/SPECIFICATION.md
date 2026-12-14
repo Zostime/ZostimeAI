@@ -153,6 +153,7 @@ Airis（服务端）发送给游戏（客户端）的消息格式如下：
         "query": string,
         "ephemeral_context": boolean?, // 默认为 false
         "priority": "low" | "medium" | "high" | "critical", // 默认为 "low"
+        "silent": boolean?, // 默认为 false
         "action_names": string[]
     }
 }
@@ -164,6 +165,7 @@ Airis（服务端）发送给游戏（客户端）的消息格式如下：
 - `query`：一条纯文本消息，告诉 Airis 当前她应该做什么（例如 `"It is now your turn. Please perform an action. If you want to use any items, you should use them before picking up the shotgun."`）。**该信息将直接提供给 Airis。**
 - `ephemeral_context`：如果为 `false`，在强制动作完成后，Airis 会记住 `state` 和 `query` 参数中提供的上下文。如果为 `true`，Airis 只会在强制动作期间记住该上下文。
 - `priority`：确定 Airis 在说话时对动作强制请求的响应紧急程度。如果 Airis 不在说话，此设置无效。默认为 `"low"`，会使 Airis 等待直到说完话再响应。`"medium"` 会促使她更快结束当前语句。`"high"` 会提示她立即处理动作强制请求，缩短语句后响应。`"critical"` 会打断她的说话并立即响应。请谨慎使用 `"critical"`，因为它可能导致突然且可能令人不适的中断。
+- `silent`：若为 `true`，Airis 会在不出声的情况下选择一个动作。动作失败后仍会按通常方式重试，`priority` 仍然生效。
 - `action_names`：Airis 应从中选择的动作名称。
 
 ### 动作结果

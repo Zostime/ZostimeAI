@@ -84,6 +84,7 @@ class EventHandlers:
             task["session_id"] = data["session_id"]
             task["action_names"] = data.get("action_names", [])
             task["state"] = data.get("state", "")
+            task["reply"] = data.get("reply", "maybe")   
         llm_queue.put(task)
 
     # noinspection PyUnusedLocal
@@ -185,6 +186,14 @@ class Agent:
                     and task.get("session_id") is not None
                 }
                 persisted_force_sessions = set()
+
+                # Determine the reply behavior for force_action tasks
+                force_reply = "maybe"
+                for task in tasks:
+                    if task.get("type") == "force_action":
+                        force_reply = task.get("reply", "maybe")
+                        break
+
                 while True:
                     tools, tool_map, tool_choice = self.collect_tools(
                         tasks, force_action_pending
@@ -193,7 +202,7 @@ class Agent:
                         STATE.agent.current_messages = [
                             message.copy() for message in messages
                         ]
-                    result = self.stream_llm_response(messages, tools, tool_choice, tasks)
+                    result = self.stream_llm_response(messages, tools, tool_choice, tasks, reply=force_reply)
                     if result is None or self.is_interrupted():
                         break
 
@@ -485,7 +494,7 @@ class Agent:
         )
         return tools, tool_map, tool_choice
 
-    def stream_llm_response(self, messages, tools, tool_choice, tasks):
+    def stream_llm_response(self, messages, tools, tool_choice, tasks, reply="maybe"):
         sources = [task["source"] for task in tasks]
         stream_data = {"source": sources[0]}
         if len(sources) > 1:
@@ -516,7 +525,8 @@ class Agent:
                     chunk = next(generator)
                 except StopIteration as stop:
                     result = stop.value
-                    TTS.feed(buffer)
+                    if reply != "never":    # reply = "never"|"maybe"|"always"
+                        TTS.feed(buffer)
                     if not result.get("tool_calls"):
                         persistent_tasks = [
                             task for task in tasks
@@ -540,7 +550,8 @@ class Agent:
 
                 buffer += chunk
                 if any(ending in buffer for ending in sentence_endings):
-                    TTS.feed(buffer)
+                    if reply != "never":
+                        TTS.feed(buffer)
                     response += buffer
                     buffer = ""
 
@@ -749,6 +760,7 @@ async def game_message_handler(client_id, message):
         state = data.get("state", "")
         priority = data.get("priority", "low")
         ephemeral_context = data.get("ephemeral_context", False)
+        reply = "never" if data.get("silent", False) else "maybe"  
 
         session.forced_action_names = list(action_names)
 
@@ -763,6 +775,7 @@ async def game_message_handler(client_id, message):
                 "ephemeral_context": ephemeral_context,
                 "session_id": session.client_id,
                 "action_names": action_names,
+                "reply": reply
             },
             priority=priority
         )  # 触发LLM

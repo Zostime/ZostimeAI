@@ -133,8 +133,9 @@ export class AirisClient {
      *                   - "medium"：让 Airis 尽快结束当前话语.
      *                   - "high"：缩短 Airis 当前话语并立即处理.
      *                   - "critical"：立即打断 Airis 说话并处理 (谨慎使用).
+     * @param silent - 为 true 时静默执行动作，不进行语音播报；动作失败仍会重试，priority 仍然生效。
      */
-    async forceActions(query, actionNames, state = "", ephemeralContext = false, priority = "low") {
+    async forceActions(query, actionNames, state = "", ephemeralContext = false, priority = "low", silent = false) {
         if (!this.ws) {
             throw new Error("WebSocket not connected. Call connect() first.");
         }
@@ -146,6 +147,7 @@ export class AirisClient {
                 query: query,
                 ephemeral_context: ephemeralContext,
                 priority: priority,
+                silent: silent,
                 action_names: actionNames
             }
         };

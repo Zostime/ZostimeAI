@@ -123,7 +123,8 @@ class AirisClient:
             action_names: list[str],
             state: str = "",
             ephemeral_context: bool = False,
-            priority: str = "low"
+            priority: str = "low",
+            silent: bool = False
         ) -> None:
         """
         强制 Airis 立即从给定的动作列表中选择一个执行。
@@ -139,6 +140,8 @@ class AirisClient:
                          - "medium"：让 Airis 尽快结束当前话语.
                          - "high"：缩短 Airis 当前话语并立即处理.
                          - "critical"：立即打断 Airis 说话并处理 (谨慎使用).
+        :param silent: 若为 True, Airis 执行动作时不会进行语音播报. 动作失败时仍会重试,
+                       priority 也仍然生效.
         """
         payload = {
             "command": "actions/force",
@@ -148,6 +151,7 @@ class AirisClient:
                 "query": query,
                 "ephemeral_context": ephemeral_context,
                 "priority": priority,
+                "silent": silent,
                 "action_names": action_names
             }
         }

@@ -72,8 +72,9 @@ export declare class AirisClient {
      *                   - "medium"：让 Airis 尽快结束当前话语.
      *                   - "high"：缩短 Airis 当前话语并立即处理.
      *                   - "critical"：立即打断 Airis 说话并处理 (谨慎使用).
+     * @param silent - 为 true 时静默执行动作，不进行语音播报；动作失败仍会重试，priority 仍然生效。
      */
-    forceActions(query: string, actionNames: string[], state?: string, ephemeralContext?: boolean, priority?: "low" | "medium" | "high" | "critical"): Promise<void>;
+    forceActions(query: string, actionNames: string[], state?: string, ephemeralContext?: boolean, priority?: "low" | "medium" | "high" | "critical", silent?: boolean): Promise<void>;
     /**
      * 将 Airis 要求执行的动作结果返回给服务器.
      *
