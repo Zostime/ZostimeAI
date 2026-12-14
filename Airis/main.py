@@ -637,7 +637,7 @@ def llm_worker():
         if task is None:
             break
         
-        if task['type'] == "force_action":  # 不经过 Environmental Assessment LLM
+        if task['type'] == "force_action":  # 直接输入 Main LLM
             priority = task['priority']
 
             tasks = []  # tasks 组装
@@ -707,7 +707,7 @@ async def game_message_handler(client_id, message):
 
     elif command == "context":
         message = data.get("message", "")
-        silent = data.get("silent", True)
+        silent = data.get("silent", False)
         context_event = f"来自{game}的msg:{message}"
         agent_state = ProtocolRouter.state.agent
         with agent_state.context_lock:
