@@ -15,6 +15,8 @@ from .providers.factory import create_provider
 
 class TTSClient(ProviderCallbacks):
     SENTENCE_END = object()
+    first_audio_playback_time: Optional[float] = None
+    _first_audio_playback_lock = threading.Lock()
 
     def __init__(self, state_callback: Optional[Callable[[str], None]] = None):
         self.state_callback = state_callback
@@ -177,6 +179,9 @@ class TTSClient(ProviderCallbacks):
             if self._is_playing:
                 return
             self._is_playing = True
+        with TTSClient._first_audio_playback_lock:
+            if TTSClient.first_audio_playback_time is None:
+                TTSClient.first_audio_playback_time = time.time()
         self._emit_state("start")
 
     def _finish_playback(self, state: str) -> None:
@@ -204,6 +209,8 @@ class TTSClient(ProviderCallbacks):
 
             if data is self.playback_end_marker:
                 self._finish_playback("end")
+                with TTSClient._first_audio_playback_lock:
+                    TTSClient.first_audio_playback_time = None
                 continue
 
             if data is self.sentence_playback_end_marker:
@@ -422,6 +429,8 @@ class TTSClient(ProviderCallbacks):
         self.sentence_boundary_idle.set()
         self.word_boundary_idle.set()
         self.interrupt_audio.set()
+        with TTSClient._first_audio_playback_lock:      
+            TTSClient.first_audio_playback_time = None 
         if was_active:
             self._emit_state("interrupt")
 
