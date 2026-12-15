@@ -9,7 +9,14 @@ class State:
             self.idle: bool = True
             self.unread_events: queue.Queue
             self.context_lock = threading.Lock()
+
+            self.pending_refeed = None
+
+            # 以下的状态更新为当前轮次
             self.current_messages = None
+            self.current_tasks = None
+            self.has_called_tool = False
+            self.turn_reply = "maybe"
 
     class Env:
         def __init__(self):

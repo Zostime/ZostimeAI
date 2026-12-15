@@ -26,7 +26,8 @@ from src.output import OutputManager
 # 配置
 USER = "Zostime"
 ENABLE_STT = False
-ENABLE_TOOLS = True  # 某些 LLM 不支持 tool_calls 则设为 False
+ENABLE_TOOLS = True # 某些 LLM 不支持 tool_calls 则设为 False
+BARGE_IN_WINDOW = 1 # s
 
 def write_stt_status(message: str, end: str = '') -> None:
     message = message.lstrip("\r")
@@ -78,13 +79,13 @@ class EventHandlers:
             "source": data['source'],
             "content": data['content'],
             "ephemeral_context": data['ephemeral_context'],
-            "priority": event['priority']
+            "priority": event['priority'],
+            "reply": data.get("reply", "maybe")
         }
         if data['type'] == "force_action":
             task["session_id"] = data["session_id"]
             task["action_names"] = data.get("action_names", [])
             task["state"] = data.get("state", "")
-            task["reply"] = data.get("reply", "maybe")   
         llm_queue.put(task)
 
     # noinspection PyUnusedLocal
@@ -115,14 +116,17 @@ class InterruptManager:
         while True:
             if ENABLE_STT:
                 STT.detect()
-                self.trigger()
-                AGENT.interrupt()
-                self.handle_user_input()
             else:
                 keyboard.wait("ctrl+f1")
-                self.trigger()
-                AGENT.interrupt()
-                self.handle_user_input()
+
+            STATE.agent.pending_refeed = (
+                STATE.agent.current_tasks
+                if (not STATE.agent.idle and should_barge_in())
+                else None
+            )
+            self.trigger()
+            AGENT.interrupt()
+            self.handle_user_input()
 
     @staticmethod
     def handle_user_input():
@@ -147,6 +151,7 @@ class InterruptManager:
                 "type": "user_input",
                 "source": USER,
                 "content": user_input,
+                "reply": "maybe",
                 "ephemeral_context": False,
             },
             priority="high"
@@ -172,6 +177,9 @@ class Agent:
                 tasks = [tasks]
 
             STATE.agent.idle = False
+            STATE.agent.current_tasks = tasks        
+            STATE.agent.has_called_tool = False     
+
             with STATE.agent.context_lock:
                 context_events = list(STATE.agent.unread_events.queue)
             try:
@@ -188,11 +196,12 @@ class Agent:
                 persisted_force_sessions = set()
 
                 # Determine the reply behavior for force_action tasks
-                force_reply = "maybe"
+                turn_reply = "maybe"
                 for task in tasks:
                     if task.get("type") == "force_action":
-                        force_reply = task.get("reply", "maybe")
+                        turn_reply = task.get("reply", "maybe")
                         break
+                STATE.agent.turn_reply = turn_reply 
 
                 while True:
                     tools, tool_map, tool_choice = self.collect_tools(
@@ -202,7 +211,7 @@ class Agent:
                         STATE.agent.current_messages = [
                             message.copy() for message in messages
                         ]
-                    result = self.stream_llm_response(messages, tools, tool_choice, tasks, reply=force_reply)
+                    result = self.stream_llm_response(messages, tools, tool_choice, tasks, reply=turn_reply)
                     if result is None or self.is_interrupted():
                         break
 
@@ -221,7 +230,7 @@ class Agent:
                     tool_calls = result.get("tool_calls") or []
                     if not tool_calls:
                         break
-
+                    STATE.agent.has_called_tool = True 
                     self.append_assistant_tool_message(messages, result, tool_calls)
                     successful_sessions = self.execute_tool_calls(
                         tool_calls, tool_map, messages
@@ -682,7 +691,33 @@ def llm_worker():
             AGENT.main(tasks)
 
         else:
-            AGENT.pending_inputs.put(task)
+            refeed = STATE.agent.pending_refeed
+            STATE.agent.pending_refeed = None
+            with STATE.agent.context_lock:
+                for t in (refeed or []):
+                    AGENT.pending_inputs.put(t)   
+                AGENT.pending_inputs.put(task)    
+            if refeed:
+                ProtocolRouter.Runtime.emit(
+                    event="debug/info",
+                    data=f"[barge-in] re-fed {len(refeed)} task(s)",
+                )
+
+def should_barge_in() -> bool:
+    if STATE.agent.turn_reply == "never":
+        result = False
+    elif STATE.agent.has_called_tool:   # 先前输入还未有工具调用
+        result = False
+    elif TTS.first_audio_playback_time is None: # TTS还未播放
+        result = True
+    else:   # 若TTS播放后在阈值内接到新输入
+        result = (time.time() - TTS.first_audio_playback_time) < BARGE_IN_WINDOW
+    ProtocolRouter.Runtime.emit(
+        event="debug/info",
+        data=f"[barge-in] decide={result} reply={STATE.agent.turn_reply} "
+             f"tool={STATE.agent.has_called_tool} tts_at={TTS.first_audio_playback_time}",
+    )
+    return result
 
 def tts_worker():
     text_parts = []
