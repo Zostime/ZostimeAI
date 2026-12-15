@@ -27,7 +27,6 @@ from src.output import OutputManager
 USER = "Zostime"
 ENABLE_STT = False
 ENABLE_TOOLS = True # 某些 LLM 不支持 tool_calls 则设为 False
-BARGE_IN_WINDOW = 1 # s
 
 def write_stt_status(message: str, end: str = '') -> None:
     message = message.lstrip("\r")
@@ -711,7 +710,7 @@ def should_barge_in() -> bool:
     elif TTS.first_audio_playback_time is None: # TTS还未播放
         result = True
     else:   # 若TTS播放后在阈值内接到新输入
-        result = (time.time() - TTS.first_audio_playback_time) < BARGE_IN_WINDOW
+        result = (time.time() - TTS.first_audio_playback_time) < CONFIG.get_json("system.barge_in_window")
     ProtocolRouter.Runtime.emit(
         event="debug/info",
         data=f"[barge-in] decide={result} reply={STATE.agent.turn_reply} "
