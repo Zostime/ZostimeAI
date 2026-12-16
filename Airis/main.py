@@ -736,6 +736,33 @@ def tts_worker():
             )
 
 async def game_message_handler(client_id, message):
+    def _end_speech(line_id):
+        with session.speech_lock:
+            info = session.active_speech.pop(line_id, None)   # 幂等
+        if info is None:
+            return
+        session.ended_speech_ids.add(line_id)
+        reply, speaker, text = info["reply"], info["speaker"], info["text"]
+        
+        if reply == "never":
+            return
+        if reply == "always":
+            AGENT.interrupt()
+            INTERRUPT.trigger()
+            EVENT_BUS.emit(
+                event_type="input",
+                data={"type": "context", "source": speaker, "content": text,
+                    "ephemeral_context": False, "reply": "always"},
+                priority="high",
+            )
+        else:   # reply == "maybe"
+            EVENT_BUS.emit(
+                event_type="input",
+                data={"type": "context", "source": speaker, "content": text,
+                    "ephemeral_context": False, "reply": "maybe"},
+                priority="low",
+            )
+
     session = ProtocolRouter.Game.sessions.get(client_id)
     if session is None:
         ProtocolRouter.logger.warning(
@@ -846,34 +873,6 @@ async def game_message_handler(client_id, message):
 
     elif command == "speech/ended":
         _end_speech(data.get("id"))
-
-    def _end_speech(line_id):
-        with session.speech_lock:
-            info = session.active_speech.pop(line_id, None)   # 幂等
-        if info is None:
-            return
-        session.ended_speech_ids.add(line_id)
-        reply, speaker, text = info["reply"], info["speaker"], info["text"]
-        
-        if reply == "never":
-            return
-        if reply == "always":
-            AGENT.interrupt()
-            INTERRUPT.trigger()
-            EVENT_BUS.emit(
-                event_type="input",
-                data={"type": "context", "source": speaker, "content": text,
-                    "ephemeral_context": False, "reply": "always"},
-                priority="high",
-            )
-        else:   # reply == "maybe"
-            EVENT_BUS.emit(
-                event_type="input",
-                data={"type": "context", "source": speaker, "content": text,
-                    "ephemeral_context": False, "reply": "maybe"},
-                priority="low",
-            )
-
 
 def runtime_message_handler(client_id, message):
     event = message.get("event").split('/')
