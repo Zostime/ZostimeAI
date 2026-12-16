@@ -830,10 +830,12 @@ async def game_message_handler(client_id, message):
         reply = data.get("reply", "maybe")
         responder = data.get("responder")
 
+        if line_id in session.ended_speech_ids:
+            return
+
         with session.speech_lock:
             session.active_speech[line_id] = {
-                "speaker": speaker, "text": text, "reply": reply,
-                "deadline": time.time() + timeout,
+                "speaker": speaker, "text": text, "reply": reply
             }
 
         if text:
@@ -843,13 +845,14 @@ async def game_message_handler(client_id, message):
         threading.Timer(timeout, lambda line_id=line_id: _end_speech(line_id)).start()
 
     elif command == "speech/ended":
-        line_id = data.get("id")
+        _end_speech(data.get("id"))
 
     def _end_speech(line_id):
         with session.speech_lock:
             info = session.active_speech.pop(line_id, None)   # 幂等
         if info is None:
             return
+        session.ended_speech_ids.add(line_id)
         reply, speaker, text = info["reply"], info["speaker"], info["text"]
         
         if reply == "never":
