@@ -253,6 +253,8 @@ class ProtocolRouter:
                 self.pending_action_id: Optional[str] = None
                 self.pending_actions: Dict[str, asyncio.Future] = {}
                 self.forced_action_names: list = []
+                self.active_speech: dict = {}   # line_id -> {speaker, text, reply, deadline}
+                self.speech_lock = threading.Lock()
 
         @staticmethod
         async def handle(websocket: WebSocketServerProtocol, client_id: int):

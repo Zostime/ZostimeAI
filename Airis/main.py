@@ -822,6 +822,56 @@ async def game_message_handler(client_id, message):
         if future and not future.done():
             future.set_result(data)
 
+    elif command == "speech/started":
+        line_id = data.get("id")
+        speaker = data.get("speaker")
+        text = data.get("text")
+        timeout = (data.get("expected_duration_ms") or 30000) / 1000.0
+        reply = data.get("reply", "maybe")
+        responder = data.get("responder")
+
+        with session.speech_lock:
+            session.active_speech[line_id] = {
+                "speaker": speaker, "text": text, "reply": reply,
+                "deadline": time.time() + timeout,
+            }
+
+        if text:
+            MEMORY.add_memory(text, Agent.game_memory_id(game))
+
+
+        threading.Timer(timeout, lambda line_id=line_id: _end_speech(line_id)).start()
+
+    elif command == "speech/ended":
+        line_id = data.get("id")
+
+    def _end_speech(line_id):
+        with session.speech_lock:
+            info = session.active_speech.pop(line_id, None)   # 幂等
+        if info is None:
+            return
+        reply, speaker, text = info["reply"], info["speaker"], info["text"]
+        
+        if reply == "never":
+            return
+        if reply == "always":
+            AGENT.interrupt()
+            INTERRUPT.trigger()
+            EVENT_BUS.emit(
+                event_type="input",
+                data={"type": "context", "source": speaker, "content": text,
+                    "ephemeral_context": False, "reply": "always"},
+                priority="high",
+            )
+        else:   # reply == "maybe"
+            EVENT_BUS.emit(
+                event_type="input",
+                data={"type": "context", "source": speaker, "content": text,
+                    "ephemeral_context": False, "reply": "maybe"},
+                priority="low",
+            )
+
+
 def runtime_message_handler(client_id, message):
     event = message.get("event").split('/')
     data = message.get("data")
