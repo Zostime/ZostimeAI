@@ -54,6 +54,7 @@ class WebSocketServer:
         self.logger = logger
         self.clients = defaultdict(dict)
         self.queue = asyncio.Queue()
+        self.binary_queue = asyncio.Queue()
         self.handlers = {}
         self.suffix_handlers = {}
         self.loop = None
@@ -71,7 +72,7 @@ class WebSocketServer:
         host = parsed.hostname
         port = parsed.port
         async with websockets.serve(self._connection_handler, host, port):
-            await self._sender_loop()
+            await asyncio.gather(self._sender_loop(), self._binary_sender_loop())
 
     def set_message_handler(self, path: str, handler):
         self.message_handlers[path] = handler
@@ -114,6 +115,26 @@ class WebSocketServer:
             self.queue.put((path, client_id, data)),
             self.loop
         )
+
+    def send_binary(self, targets, data: bytes):
+        if self.loop is None:
+            raise RuntimeError("Event loop not ready")
+        asyncio.run_coroutine_threadsafe(
+            self.binary_queue.put((list(targets), data)), self.loop
+        )
+
+    async def _binary_sender_loop(self):
+        while True:
+            targets, data = await self.binary_queue.get()
+            for ws in targets:
+                try:
+                    await ws.send(data)
+                except websockets.ConnectionClosed:
+                    continue
+                except Exception as error:
+                    self.logger.warning(
+                        f"[websocket] binary send failed: {error}", exc_info=True
+                    )
 
     async def _sender_loop(self):
         while True:
@@ -179,6 +200,7 @@ class ProtocolRouter:
 
         cls.ws.on("runtime", cls.Runtime.handle)
         cls.ws.on("game", cls.Game.handle)
+        cls.ws.on_suffix("/voice", cls.Voice.handle)
         # ...
 
         cls._initialized = True
@@ -352,3 +374,35 @@ class ProtocolRouter:
                 _action_worker(),
                 ProtocolRouter.ws.loop
             ).result()
+
+    class Voice:
+        @staticmethod
+        async def handle(websocket: WebSocketServerProtocol, client_id: int):
+            ready = False
+            try:
+                async for raw in websocket:
+                    if isinstance(raw, str):
+                        try:
+                            message = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+                        if message.get("command") == "voice/start" and not ready:
+                            ready = True
+                            await websocket.send(json.dumps({
+                                "command": "voice/ready",
+                                "data": {"channels": 1},
+                            }))
+                    # bytes: speaker PCM (game -> server)
+            except websockets.ConnectionClosed:
+                pass
+
+        @staticmethod
+        def broadcast_pcm(pcm: bytes):
+            """向所有 voice 连接广播 PCM(48kHz float32)"""
+            targets = [
+                ws
+                for p, clients in ProtocolRouter.ws.clients.items()
+                if p.endswith("/voice")
+                for ws in clients.values()
+            ]
+            ProtocolRouter.ws.send_binary(targets, pcm)

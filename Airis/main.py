@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 import textwrap
 import os
 import psutil
+import numpy as np
 
 from src.core.prompts.manager import PromptBuilder
 from src.core.memory.manager import MemoryManager
@@ -37,6 +38,17 @@ def emit_tts_state(state: str) -> None:
         event=f"tts/{state}",
         data={}
     )
+
+def forward_tts_to_voice(int16_data: bytes) -> None:
+    """24kHz int16 -> 48kHz float32 (线性插值 2x), 广播到 voice socket"""
+    samples = np.frombuffer(int16_data, dtype=np.int16).astype(np.float32) / 32768.0
+    n = samples.shape[0]
+    if n < 2:
+        return
+    out = np.empty(2 * n - 1, dtype=np.float32)
+    out[0::2] = samples
+    out[1::2] = (samples[:-1] + samples[1:]) * 0.5
+    ProtocolRouter.Voice.broadcast_pcm(out.tobytes())
 
 class EventHandlers:
     @staticmethod
@@ -923,7 +935,7 @@ if __name__ == '__main__':
         OUTPUT.register("stderr", enabled=False, stream=sys.stderr)
 
         LLM = LLMClient()
-        TTS = TTSClient(state_callback=emit_tts_state)
+        TTS = TTSClient(state_callback=emit_tts_state, audio_callback=forward_tts_to_voice)
         STT = STTClient(status_callback=write_stt_status)
         MEMORY = MemoryManager()
         PROMPT = PromptBuilder()
