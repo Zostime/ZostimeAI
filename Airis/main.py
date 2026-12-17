@@ -38,6 +38,12 @@ def emit_tts_state(state: str) -> None:
         event=f"tts/{state}",
         data={}
     )
+    if state == "start":
+        ProtocolRouter.Voice.send_speaking(True)
+    elif state == "end":
+        ProtocolRouter.Voice.send_speaking(False)
+    elif state == "interrupt":
+        ProtocolRouter.Voice.send_cancelled()
 
 def forward_tts_to_voice(int16_data: bytes) -> None:
     """24kHz int16 -> 48kHz float32 (线性插值 2x), 广播到 voice socket"""

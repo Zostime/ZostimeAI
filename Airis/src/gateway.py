@@ -1,7 +1,7 @@
 from websockets.server import WebSocketServerProtocol # noqa
+from urllib.parse import urlparse, unquote
 from typing import Any, Dict, Optional
 from collections import defaultdict
-from urllib.parse import urlparse
 import websockets
 import threading
 import asyncio
@@ -121,6 +121,13 @@ class WebSocketServer:
             raise RuntimeError("Event loop not ready")
         asyncio.run_coroutine_threadsafe(
             self.binary_queue.put((list(targets), data)), self.loop
+        )
+
+    def send_text(self, targets, text: str):
+        if self.loop is None:
+            raise RuntimeError("Event loop not ready")
+        asyncio.run_coroutine_threadsafe(
+            self.binary_queue.put((list(targets), text)), self.loop
         )
 
     async def _binary_sender_loop(self):
@@ -376,33 +383,112 @@ class ProtocolRouter:
             ).result()
 
     class Voice:
+        MAX_SPEAKERS = 32
+
+        class Session:
+            def __init__(self, websocket, game_name):
+                self.websocket = websocket
+                self.game_name = game_name
+                self.speakers: Dict[int, str] = {}   # id -> name
+                self.ready = False
+
+        sessions: Dict[str, 'ProtocolRouter.Voice.Session'] = {}  # game_name -> Session
+
         @staticmethod
         async def handle(websocket: WebSocketServerProtocol, client_id: int):
-            ready = False
+            game_name = ProtocolRouter.Voice._parse_game_name(websocket.path)
+            if game_name is None:
+                await websocket.close()
+                return
+
+            session = ProtocolRouter.Voice.Session(websocket, game_name)
+            ProtocolRouter.Voice.sessions[game_name] = session
+
             try:
                 async for raw in websocket:
                     if isinstance(raw, str):
-                        try:
-                            message = json.loads(raw)
-                        except json.JSONDecodeError:
-                            continue
-                        if message.get("command") == "voice/start" and not ready:
-                            ready = True
-                            await websocket.send(json.dumps({
-                                "command": "voice/ready",
-                                "data": {"channels": 1},
-                            }))
-                    # bytes: speaker PCM (game -> server)
+                        await ProtocolRouter.Voice._handle_control(session, raw)
+                    else:
+                        ProtocolRouter.Voice._handle_speaker_audio(session, raw)
             except websockets.ConnectionClosed:
                 pass
+            finally:
+                if ProtocolRouter.Voice.sessions.get(game_name) is session:
+                    ProtocolRouter.Voice.sessions.pop(game_name, None)
+
+        @staticmethod
+        async def _handle_control(session, text: str):
+            try:
+                message = json.loads(text)
+            except json.JSONDecodeError:
+                return
+            command = message.get("command")
+            data = message.get("data") or {}
+
+            if command == "voice/start" and not session.ready:
+                session.ready = True
+                await session.websocket.send(json.dumps({
+                    "command": "voice/ready",
+                    "data": {"channels": 1},
+                }))
+            elif command == "voice/stop":
+                session.ready = False
+                await session.websocket.close()
+            elif command == "voice/speakers/register":
+                for speaker in data.get("speakers", []):
+                    sid = speaker.get("id")
+                    name = speaker.get("name")
+                    if (
+                        isinstance(sid, int) and 0 <= sid <= 0xFFFF
+                        and isinstance(name, str)
+                        and len(session.speakers) < ProtocolRouter.Voice.MAX_SPEAKERS
+                    ):
+                        session.speakers[sid] = name
+            elif command == "voice/speakers/unregister":
+                for sid in data.get("ids", []):
+                    session.speakers.pop(sid, None)
+
+        @staticmethod
+        def _handle_speaker_audio(session, raw: bytes):
+            # 4 字节头: u8 version=1 | u8 flags=0 | u16le speaker_id | f32le PCM
+            if len(raw) < 4:
+                return
+            version = raw[0]
+            speaker_id = int.from_bytes(raw[2:4], "little")
+            if version != 1 or speaker_id not in session.speakers:
+                return
+            # PCM: raw[4:], 48kHz mono float32.
+            # TODO: STT: 按 speaker_id 归属 + 累积 -> 转写.
+            pass
+
+        @staticmethod
+        def _ready_targets():
+            return [s.websocket for s in list(ProtocolRouter.Voice.sessions.values()) if s.ready]
 
         @staticmethod
         def broadcast_pcm(pcm: bytes):
-            """向所有 voice 连接广播 PCM(48kHz float32)"""
-            targets = [
-                ws
-                for p, clients in ProtocolRouter.ws.clients.items()
-                if p.endswith("/voice")
-                for ws in clients.values()
-            ]
-            ProtocolRouter.ws.send_binary(targets, pcm)
+            """发送语音 PCM(48kHz float32) 给所有已就绪的 voice 连接"""
+            ProtocolRouter.ws.send_binary(ProtocolRouter.Voice._ready_targets(), pcm)
+
+        @staticmethod
+        def send_speaking(speaking: bool):
+            ProtocolRouter.ws.send_text(
+                ProtocolRouter.Voice._ready_targets(),
+                json.dumps({"command": "voice/speaking", "data": {"speaking": speaking}}),
+            )
+
+        @staticmethod
+        def send_cancelled():
+            ProtocolRouter.ws.send_text(
+                ProtocolRouter.Voice._ready_targets(),
+                json.dumps({"command": "voice/cancelled"}),
+            )
+
+        @staticmethod
+        def _parse_game_name(path: str):
+            # path = "game/<url-encoded name>/voice"
+            if path.startswith("game/") and path.endswith("/voice"):
+                encoded = path[len("game/"):-len("/voice")]
+                if encoded:
+                    return unquote(encoded)
+            return None
