@@ -226,3 +226,4 @@ export class AirisClient {
         });
     }
 }
+export * from "./voice";

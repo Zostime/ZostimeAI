@@ -100,3 +100,4 @@ export declare class AirisClient {
      */
     private _listen;
 }
+export * from "./voice";
