@@ -55,10 +55,14 @@ class WebSocketServer:
         self.clients = defaultdict(dict)
         self.queue = asyncio.Queue()
         self.handlers = {}
+        self.suffix_handlers = {}
         self.loop = None
 
     def on(self, path: str, handler):
         self.handlers[path] = handler
+
+    def on_suffix(self, suffix: str, handler):
+        self.suffix_handlers[suffix] = handler
 
     async def run(self):
         self.loop = asyncio.get_running_loop()
@@ -82,8 +86,14 @@ class WebSocketServer:
         self.logger.debug(f"[websocket] New connection {client_id} -> {path}")
 
         try:
-            if path in self.handlers:
-                await self.handlers[path](websocket, client_id)
+            handler = self.handlers.get(path)
+            if handler is None:
+                for suffix, h in self.suffix_handlers.items():
+                    if path.endswith(suffix):
+                        handler = h
+                        break
+            if handler is not None:
+                await handler(websocket, client_id)
         except websockets.ConnectionClosed:
             self.logger.debug(f"[websocket] {client_id} -> {path} connection closed.")
         except Exception as error:
