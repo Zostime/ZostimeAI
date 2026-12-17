@@ -18,8 +18,12 @@ class TTSClient(ProviderCallbacks):
     first_audio_playback_time: Optional[float] = None
     _first_audio_playback_lock = threading.Lock()
 
-    def __init__(self, state_callback: Optional[Callable[[str], None]] = None):
+    def __init__(self, 
+                 state_callback: Optional[Callable[[str], None]] = None,
+                 audio_callback: Optional[Callable[[bytes], None]] = None
+                ):
         self.state_callback = state_callback
+        self.audio_callback = audio_callback
         self.config = ConfigManager()
         self.logger = LogManager("tts").get_logger()
 
@@ -235,6 +239,11 @@ class TTSClient(ProviderCallbacks):
                         continue
                     self._start_playback()
                     self.player.write(np.frombuffer(data, dtype=np.int16))
+                    if self.audio_callback is not None:
+                        try:
+                            self.audio_callback(data)
+                        except Exception as e:
+                            self.logger.error(f"audio callback error: {e}")
                 frames = len(data) // 2
                 with self.played_frames_lock:
                     self.played_frames += frames
