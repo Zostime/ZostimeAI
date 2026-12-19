@@ -2,7 +2,8 @@
   "system": {
     "websocket_url": "ws://localhost:8000",
     "max_unread_events": 20,
-    "barge_in_window": 1.0
+    "barge_in_window": 1.0,
+    "enabled_stt": false
   },
   "llm": {
     "temperature": 1.0,

@@ -26,7 +26,6 @@ from src.output import OutputManager
 
 # 配置
 USER = "Zostime"
-ENABLE_STT = False
 ENABLE_TOOLS = True # 某些 LLM 不支持 tool_calls 则设为 False
 
 def write_stt_status(message: str, end: str = '') -> None:
@@ -131,7 +130,7 @@ class InterruptManager:
 
     def listener(self):
         while True:
-            if ENABLE_STT:
+            if CONFIG.get_json("system.enabled_stt"):
                 STT.detect()
             else:
                 keyboard.wait("ctrl+f1")
@@ -149,7 +148,7 @@ class InterruptManager:
     def handle_user_input():
         STATE.env.is_speaking = True
         OUTPUT.write("stdout", "")
-        if ENABLE_STT:
+        if CONFIG.get_json("system.enabled_stt"):
             while True:
                 write_stt_status("开始录音...")
                 user_input = STT.listen_and_transcribe()
