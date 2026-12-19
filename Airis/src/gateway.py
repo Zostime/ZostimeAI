@@ -396,7 +396,7 @@ class ProtocolRouter:
 
         @staticmethod
         async def handle(websocket: WebSocketServerProtocol, client_id: int):
-            game_name = ProtocolRouter.Voice._parse_game_name(websocket.path)
+            game_name = ProtocolRouter.Voice._parse_game_name(websocket.path.lstrip("/"))
             if game_name is None:
                 await websocket.close()
                 return
