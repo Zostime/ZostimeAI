@@ -386,6 +386,7 @@ class ProtocolRouter:
 
     class Voice:
         MAX_SPEAKERS = 32
+        MAX_SPEECH_SAMPLES = 48000 * 30  
         stt_queue = queue.Queue()
         _stt_worker_started = False
         _stt_worker_lock = threading.Lock()
@@ -480,6 +481,8 @@ class ProtocolRouter:
             if rms >= threshold:
                 session.speech_buffer.setdefault(speaker_id, []).append(pcm)
                 session.last_speech_time[speaker_id] = now
+                if sum(len(c) for c in session.speech_buffer[speaker_id]) >= ProtocolRouter.Voice.MAX_SPEECH_SAMPLES:
+                    ProtocolRouter.Voice._finalize_speech(session, speaker_id)
             elif session.speech_buffer.get(speaker_id) and (
                 now - session.last_speech_time.get(speaker_id, now) > timeout
             ):
