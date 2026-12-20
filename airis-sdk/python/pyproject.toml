@@ -13,7 +13,8 @@ authors = [
 ]
 
 dependencies = [
-    "websockets>=10.0"
+    "websockets>=10.0",
+    "numpy>=1.26"
 ]
 
 [tool.setuptools.packages.find]

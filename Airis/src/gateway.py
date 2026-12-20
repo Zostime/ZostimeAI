@@ -1,11 +1,13 @@
 from websockets.server import WebSocketServerProtocol # noqa
+from urllib.parse import urlparse, unquote
 from typing import Any, Dict, Optional
 from collections import defaultdict
-from urllib.parse import urlparse
+import numpy as np
 import websockets
 import threading
 import asyncio
 import inspect
+import queue
 import json
 import time
 
@@ -54,11 +56,16 @@ class WebSocketServer:
         self.logger = logger
         self.clients = defaultdict(dict)
         self.queue = asyncio.Queue()
+        self.binary_queue = asyncio.Queue()
         self.handlers = {}
+        self.suffix_handlers = {}
         self.loop = None
 
     def on(self, path: str, handler):
         self.handlers[path] = handler
+
+    def on_suffix(self, suffix: str, handler):
+        self.suffix_handlers[suffix] = handler
 
     async def run(self):
         self.loop = asyncio.get_running_loop()
@@ -67,7 +74,7 @@ class WebSocketServer:
         host = parsed.hostname
         port = parsed.port
         async with websockets.serve(self._connection_handler, host, port):
-            await self._sender_loop()
+            await asyncio.gather(self._sender_loop(), self._binary_sender_loop())
 
     def set_message_handler(self, path: str, handler):
         self.message_handlers[path] = handler
@@ -82,8 +89,14 @@ class WebSocketServer:
         self.logger.debug(f"[websocket] New connection {client_id} -> {path}")
 
         try:
-            if path in self.handlers:
-                await self.handlers[path](websocket, client_id)
+            handler = self.handlers.get(path)
+            if handler is None:
+                for suffix, h in self.suffix_handlers.items():
+                    if path.endswith(suffix):
+                        handler = h
+                        break
+            if handler is not None:
+                await handler(websocket, client_id)
         except websockets.ConnectionClosed:
             self.logger.debug(f"[websocket] {client_id} -> {path} connection closed.")
         except Exception as error:
@@ -104,6 +117,33 @@ class WebSocketServer:
             self.queue.put((path, client_id, data)),
             self.loop
         )
+
+    def send_binary(self, targets, data: bytes):
+        if self.loop is None:
+            raise RuntimeError("Event loop not ready")
+        asyncio.run_coroutine_threadsafe(
+            self.binary_queue.put((list(targets), data)), self.loop
+        )
+
+    def send_text(self, targets, text: str):
+        if self.loop is None:
+            raise RuntimeError("Event loop not ready")
+        asyncio.run_coroutine_threadsafe(
+            self.binary_queue.put((list(targets), text)), self.loop
+        )
+
+    async def _binary_sender_loop(self):
+        while True:
+            targets, data = await self.binary_queue.get()
+            for ws in targets:
+                try:
+                    await ws.send(data)
+                except websockets.ConnectionClosed:
+                    continue
+                except Exception as error:
+                    self.logger.warning(
+                        f"[websocket] binary send failed: {error}", exc_info=True
+                    )
 
     async def _sender_loop(self):
         while True:
@@ -169,6 +209,7 @@ class ProtocolRouter:
 
         cls.ws.on("runtime", cls.Runtime.handle)
         cls.ws.on("game", cls.Game.handle)
+        cls.ws.on_suffix("/voice", cls.Voice.handle)
         # ...
 
         cls._initialized = True
@@ -342,3 +383,197 @@ class ProtocolRouter:
                 _action_worker(),
                 ProtocolRouter.ws.loop
             ).result()
+
+    class Voice:
+        MAX_SPEAKERS = 32
+        MAX_SPEECH_SAMPLES = 48000 * 30  
+        stt_queue = queue.Queue()
+        _stt_worker_started = False
+        _stt_worker_lock = threading.Lock()
+        stt = None
+
+        class Session:
+            def __init__(self, websocket, game_name):
+                self.websocket = websocket
+                self.game_name = game_name
+                self.speakers: Dict[int, str] = {}   # id -> name
+                self.ready = False
+
+                self.speech_buffer: Dict[int, list] = {}
+                self.last_speech_time: Dict[int, float] = {}
+
+        sessions: Dict[str, 'ProtocolRouter.Voice.Session'] = {}  # game_name -> Session
+
+        @staticmethod
+        async def handle(websocket: WebSocketServerProtocol, client_id: int):
+            game_name = ProtocolRouter.Voice._parse_game_name(websocket.path.lstrip("/"))
+            if game_name is None:
+                await websocket.close()
+                return
+
+            session = ProtocolRouter.Voice.Session(websocket, game_name)
+            ProtocolRouter.Voice.sessions[game_name] = session
+
+            try:
+                async for raw in websocket:
+                    if isinstance(raw, str):
+                        await ProtocolRouter.Voice._handle_control(session, raw)
+                    else:
+                        ProtocolRouter.Voice._handle_speaker_audio(session, raw)
+            except websockets.ConnectionClosed:
+                pass
+            finally:
+                if ProtocolRouter.Voice.sessions.get(game_name) is session:
+                    ProtocolRouter.Voice.sessions.pop(game_name, None)
+
+        @staticmethod
+        async def _handle_control(session, text: str):
+            try:
+                message = json.loads(text)
+            except json.JSONDecodeError:
+                return
+            command = message.get("command")
+            data = message.get("data") or {}
+
+            if command == "voice/start" and not session.ready:
+                session.ready = True
+                await session.websocket.send(json.dumps({
+                    "command": "voice/ready",
+                    "data": {"sample_rate": 48000, "channels": 1},
+                }))
+            elif command == "voice/stop":
+                session.ready = False
+                session.speech_buffer.clear()
+                session.last_speech_time.clear()
+            elif command == "voice/speakers/register":
+                for speaker in data.get("speakers", []):
+                    sid = speaker.get("id")
+                    name = speaker.get("name")
+                    if (
+                        isinstance(sid, int) and 0 <= sid <= 0xFFFF
+                        and isinstance(name, str)
+                        and len(session.speakers) < ProtocolRouter.Voice.MAX_SPEAKERS
+                    ):
+                        session.speakers[sid] = name
+            elif command == "voice/speakers/unregister":
+                for sid in data.get("ids", []):
+                    session.speakers.pop(sid, None)
+
+        @staticmethod
+        def _handle_speaker_audio(session, raw: bytes):
+            # 4 字节头: u8 version=1 | u8 flags=0 | u16le speaker_id | f32le PCM
+            if len(raw) < 4:
+                return
+            version = raw[0]
+            speaker_id = int.from_bytes(raw[2:4], "little")
+            if version != 1 or speaker_id not in session.speakers:
+                return
+            # PCM: raw[4:], 48kHz mono float32.
+            if not ProtocolRouter.ws.config.get_json("system.enabled_voice_stt", False):
+                return
+            pcm = np.frombuffer(raw[4:], dtype=np.float32)   
+            if pcm.size == 0:
+                return
+            rms = float(np.sqrt(np.mean(pcm * pcm)))
+            threshold = ProtocolRouter.ws.config.get_json("stt.silence_threshold", 500) / 32768.0
+            timeout = ProtocolRouter.ws.config.get_json("stt.silence_timeout", 1.0)
+            now = time.time()
+            if rms >= threshold:
+                session.speech_buffer.setdefault(speaker_id, []).append(pcm)
+                session.last_speech_time[speaker_id] = now
+                if sum(len(c) for c in session.speech_buffer[speaker_id]) >= ProtocolRouter.Voice.MAX_SPEECH_SAMPLES:
+                    ProtocolRouter.Voice._finalize_speech(session, speaker_id)
+            elif session.speech_buffer.get(speaker_id) and (
+                now - session.last_speech_time.get(speaker_id, now) > timeout
+            ):
+                ProtocolRouter.Voice._finalize_speech(session, speaker_id)
+
+        @staticmethod
+        def _finalize_speech(session, speaker_id: int):
+            chunks = session.speech_buffer.pop(speaker_id, None)
+            session.last_speech_time.pop(speaker_id, None)
+            if not chunks:
+                return
+            audio_48k = np.concatenate(chunks)                 # float32 48kHz
+            audio_16k = np.ascontiguousarray(audio_48k[::3])   # 3:1 抽取到 16k
+            name = session.speakers.get(speaker_id, f"speaker_{speaker_id}")
+            ProtocolRouter.Voice._enqueue_stt(name, audio_16k)
+
+        @staticmethod
+        def _enqueue_stt(name: str, audio_16k):
+            ProtocolRouter.Voice._ensure_stt_worker()
+            ProtocolRouter.Voice.stt_queue.put((name, audio_16k))
+
+        @staticmethod
+        def _ensure_stt_worker():
+            with ProtocolRouter.Voice._stt_worker_lock:
+                if ProtocolRouter.Voice._stt_worker_started:
+                    return
+                ProtocolRouter.Voice._stt_worker_started = True
+                threading.Thread(
+                    target=ProtocolRouter.Voice._stt_worker, daemon=True
+                ).start()
+
+        @staticmethod
+        def _stt_worker():
+            while True:
+                name, audio_16k = ProtocolRouter.Voice.stt_queue.get()
+                try:
+                    if ProtocolRouter.Voice.stt is None:
+                        continue
+                    text = ProtocolRouter.Voice.stt.transcribe(audio_16k, sample_rate=16000)
+                except Exception as e:
+                    ProtocolRouter.logger.error(f"voice STT transcribe error: {e}")
+                    continue
+                if not text:
+                    continue
+                ProtocolRouter.Voice._feed_transcript(name, text)
+
+        @staticmethod
+        def _feed_transcript(name: str, text: str):
+            try:
+                ProtocolRouter.event_bus.emit(
+                    event_type="input",
+                    data={
+                        "type": "user_input",
+                        "source": name,
+                        "content": text,
+                        "reply": "maybe",
+                        "ephemeral_context": False,
+                    },
+                    priority="high",
+                )
+            except Exception as e:
+                ProtocolRouter.logger.error(f"voice STT emit error: {e}")
+
+        @staticmethod
+        def _ready_targets():
+            return [s.websocket for s in list(ProtocolRouter.Voice.sessions.values()) if s.ready]
+
+        @staticmethod
+        def broadcast_pcm(pcm: bytes):
+            """发送语音 PCM(48kHz float32) 给所有已就绪的 voice 连接"""
+            ProtocolRouter.ws.send_binary(ProtocolRouter.Voice._ready_targets(), pcm)
+
+        @staticmethod
+        def send_speaking(speaking: bool):
+            ProtocolRouter.ws.send_text(
+                ProtocolRouter.Voice._ready_targets(),
+                json.dumps({"command": "voice/speaking", "data": {"speaking": speaking}}),
+            )
+
+        @staticmethod
+        def send_cancelled():
+            ProtocolRouter.ws.send_text(
+                ProtocolRouter.Voice._ready_targets(),
+                json.dumps({"command": "voice/cancelled"}),
+            )
+
+        @staticmethod
+        def _parse_game_name(path: str):
+            # path = "game/<url-encoded name>/voice"
+            if path.startswith("game/") and path.endswith("/voice"):
+                encoded = path[len("game/"):-len("/voice")]
+                if encoded:
+                    return unquote(encoded)
+            return None

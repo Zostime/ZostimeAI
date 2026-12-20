@@ -18,8 +18,12 @@ class TTSClient(ProviderCallbacks):
     first_audio_playback_time: Optional[float] = None
     _first_audio_playback_lock = threading.Lock()
 
-    def __init__(self, state_callback: Optional[Callable[[str], None]] = None):
+    def __init__(self, 
+                 state_callback: Optional[Callable[[str], None]] = None,
+                 audio_callback: Optional[Callable[[bytes], None]] = None
+                ):
         self.state_callback = state_callback
+        self.audio_callback = audio_callback
         self.config = ConfigManager()
         self.logger = LogManager("tts").get_logger()
 
@@ -63,6 +67,8 @@ class TTSClient(ProviderCallbacks):
         self.player_idle = threading.Event()
         self.player_idle.set()
 
+        self._voice_started = False
+
         self._init()
 
     def _init(self):
@@ -90,7 +96,15 @@ class TTSClient(ProviderCallbacks):
     # Provider Callbacks
 
     def on_audio(self, data: bytes) -> None:
+        if not self._voice_started:
+            self._voice_started = True
+            self._emit_state("start")
         self.audio_queue.put(data)
+        if self.audio_callback is not None:
+            try:
+                self.audio_callback(data)
+            except Exception as e:
+                self.logger.error(f"audio callback error: {e}")
 
     def on_word_boundary(self, event: WordBoundaryEvent) -> None:
         self.word_boundary_idle.clear()
@@ -182,7 +196,6 @@ class TTSClient(ProviderCallbacks):
         with TTSClient._first_audio_playback_lock:
             if TTSClient.first_audio_playback_time is None:
                 TTSClient.first_audio_playback_time = time.time()
-        self._emit_state("start")
 
     def _finish_playback(self, state: str) -> None:
         with self._playback_state_lock:
@@ -382,6 +395,8 @@ class TTSClient(ProviderCallbacks):
 
             with self._sentence_end_lock:
                 self._sentence_end_sent = False
+
+            self._voice_started = False
 
             try:
                 self.provider.synthesize(text)
