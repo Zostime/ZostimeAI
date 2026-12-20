@@ -144,32 +144,35 @@ class STTClient:
         return str(base64.b64encode(wav_bytes).decode("utf-8"))
 
     def listen_and_transcribe(self) -> Optional[str]:
-        """
-        主入口:录音->转写->返回文本。
-        若未检测到有效语音或转写失败则返回 None。
-        """
+        """主入口:录音->转写->返回文本, 若未检测到有效语音或转写失败则返回 None"""
         audio = self._record_until_silence()
         if audio is None or len(audio) == 0:
             self._write_status("\r未捕获到有效语音")
             return None
+        return self.transcribe(audio)
 
+    def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> Optional[str]:
+        """转写归一化 float32 音频; 若非 16k 先按整数比抽取降采样到 self.sample_rate"""
+        if audio is None or len(audio) == 0:
+            return None
+        if sample_rate != self.sample_rate:
+            factor = sample_rate // self.sample_rate
+            if factor > 1:
+                audio = audio[::factor]
         self._write_status("\r正在转写...")
         if self.local:
             result = self.model.transcribe(
                 audio=audio,
                 fp16=False,
                 language=self.language,
-                prompt = self.prompt,
-                temperature = self.temperature,
-                best_of = self.best_of,
-                beam_size = self.beam_size
-            )   #type:ignore
+                prompt=self.prompt,
+                temperature=self.temperature,
+                best_of=self.best_of,
+                beam_size=self.beam_size
+            )   # type:ignore
             text = result["text"].strip()
-            if text:
-                return text
-            else:
-                return None
-        else:   #使用 Cloudflare API
+            return text if text else None
+        else:   # 使用 Cloudflare API
             headers = {"Authorization": f"Bearer {self.api_key}"}
             audio_base64 = self._float32_to_wav_base64(audio)
             response = (requests.post(

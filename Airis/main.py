@@ -962,7 +962,7 @@ if __name__ == '__main__':
         )
         ProtocolRouter.set_message_handler("game", game_message_handler)
         ProtocolRouter.set_message_handler("runtime", runtime_message_handler)
-
+        ProtocolRouter.Voice.stt = STT
 
         threading.Thread(target=llm_worker, daemon=True).start()
         threading.Thread(target=tts_worker, daemon=True).start()

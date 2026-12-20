@@ -3,7 +3,8 @@
     "websocket_url": "ws://localhost:8000",
     "max_unread_events": 20,
     "barge_in_window": 1.0,
-    "enabled_stt": false
+    "enabled_stt": false,
+    "enabled_voice_stt": true
   },
   "llm": {
     "temperature": 1.0,

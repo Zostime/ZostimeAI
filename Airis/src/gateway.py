@@ -2,10 +2,12 @@ from websockets.server import WebSocketServerProtocol # noqa
 from urllib.parse import urlparse, unquote
 from typing import Any, Dict, Optional
 from collections import defaultdict
+import numpy as np
 import websockets
 import threading
 import asyncio
 import inspect
+import queue
 import json
 import time
 
@@ -384,6 +386,10 @@ class ProtocolRouter:
 
     class Voice:
         MAX_SPEAKERS = 32
+        stt_queue = queue.Queue()
+        _stt_worker_started = False
+        _stt_worker_lock = threading.Lock()
+        stt = None
 
         class Session:
             def __init__(self, websocket, game_name):
@@ -391,6 +397,9 @@ class ProtocolRouter:
                 self.game_name = game_name
                 self.speakers: Dict[int, str] = {}   # id -> name
                 self.ready = False
+
+                self.speech_buffer: Dict[int, list] = {}
+                self.last_speech_time: Dict[int, float] = {}
 
         sessions: Dict[str, 'ProtocolRouter.Voice.Session'] = {}  # game_name -> Session
 
@@ -458,8 +467,80 @@ class ProtocolRouter:
             if version != 1 or speaker_id not in session.speakers:
                 return
             # PCM: raw[4:], 48kHz mono float32.
-            # TODO: STT: 按 speaker_id 归属 + 累积 -> 转写.
-            pass
+            if not ProtocolRouter.ws.config.get_json("system.enabled_voice_stt", False):
+                return
+            pcm = np.frombuffer(raw[4:], dtype=np.float32)   
+            if pcm.size == 0:
+                return
+            rms = float(np.sqrt(np.mean(pcm * pcm)))
+            threshold = ProtocolRouter.ws.config.get_json("stt.silence_threshold", 500) / 32768.0
+            timeout = ProtocolRouter.ws.config.get_json("stt.silence_timeout", 1.0)
+            now = time.time()
+            if rms >= threshold:
+                session.speech_buffer.setdefault(speaker_id, []).append(pcm)
+                session.last_speech_time[speaker_id] = now
+            elif session.speech_buffer.get(speaker_id) and (
+                now - session.last_speech_time.get(speaker_id, now) > timeout
+            ):
+                ProtocolRouter.Voice._finalize_speech(session, speaker_id)
+
+        @staticmethod
+        def _finalize_speech(session, speaker_id: int):
+            chunks = session.speech_buffer.pop(speaker_id, None)
+            session.last_speech_time.pop(speaker_id, None)
+            if not chunks:
+                return
+            audio_48k = np.concatenate(chunks)                 # float32 48kHz
+            audio_16k = np.ascontiguousarray(audio_48k[::3])   # 3:1 抽取到 16k
+            name = session.speakers.get(speaker_id, f"speaker_{speaker_id}")
+            ProtocolRouter.Voice._enqueue_stt(name, audio_16k)
+
+        @staticmethod
+        def _enqueue_stt(name: str, audio_16k):
+            ProtocolRouter.Voice._ensure_stt_worker()
+            ProtocolRouter.Voice.stt_queue.put((name, audio_16k))
+
+        @staticmethod
+        def _ensure_stt_worker():
+            with ProtocolRouter.Voice._stt_worker_lock:
+                if ProtocolRouter.Voice._stt_worker_started:
+                    return
+                ProtocolRouter.Voice._stt_worker_started = True
+                threading.Thread(
+                    target=ProtocolRouter.Voice._stt_worker, daemon=True
+                ).start()
+
+        @staticmethod
+        def _stt_worker():
+            while True:
+                name, audio_16k = ProtocolRouter.Voice.stt_queue.get()
+                try:
+                    if ProtocolRouter.Voice.stt is None:
+                        continue
+                    text = ProtocolRouter.Voice.stt.transcribe(audio_16k, sample_rate=16000)
+                except Exception as e:
+                    ProtocolRouter.logger.error(f"voice STT transcribe error: {e}")
+                    continue
+                if not text:
+                    continue
+                ProtocolRouter.Voice._feed_transcript(name, text)
+
+        @staticmethod
+        def _feed_transcript(name: str, text: str):
+            try:
+                ProtocolRouter.event_bus.emit(
+                    event_type="input",
+                    data={
+                        "type": "user_input",
+                        "source": name,
+                        "content": text,
+                        "reply": "maybe",
+                        "ephemeral_context": False,
+                    },
+                    priority="high",
+                )
+            except Exception as e:
+                ProtocolRouter.logger.error(f"voice STT emit error: {e}")
 
         @staticmethod
         def _ready_targets():
