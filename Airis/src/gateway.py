@@ -442,7 +442,8 @@ class ProtocolRouter:
                 }))
             elif command == "voice/stop":
                 session.ready = False
-                await session.websocket.close()
+                session.speech_buffer.clear()
+                session.last_speech_time.clear()
             elif command == "voice/speakers/register":
                 for speaker in data.get("speakers", []):
                     sid = speaker.get("id")
