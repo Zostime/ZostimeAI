@@ -438,7 +438,7 @@ class ProtocolRouter:
                 session.ready = True
                 await session.websocket.send(json.dumps({
                     "command": "voice/ready",
-                    "data": {"channels": 1},
+                    "data": {"sample_rate": 48000, "channels": 1},
                 }))
             elif command == "voice/stop":
                 session.ready = False
