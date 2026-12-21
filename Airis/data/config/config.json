@@ -24,9 +24,11 @@
   },
   "stt": {
     "local": false,
-    "cloudflare_model": "@cf/openai/whisper-large-v3-turbo",
     "model": "turbo",
     "models_dir": "data/models/whisper",
+    "provider": "siliconflow",
+    "cloud_model": "FunAudioLLM/SenseVoiceSmall",
+    "cloudflare_model": "@cf/openai/whisper-large-v3-turbo",
     "language": "zh",
     "prompt": "Zostime Airis",
     "temperature": 0,

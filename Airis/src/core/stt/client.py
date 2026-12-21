@@ -44,10 +44,16 @@ class STTClient:
         if self.local:
             self.model = self._init_client()
         else:
+            self.provider = self.config.get_json("stt.provider")
             self.api_key = self.config.get_env("STT_API_KEY")
-            self.account_id = self.config.get_env("STT_ACCOUNT_ID")
-            self.cloudflare_model = self.config.get_json("stt.cloudflare_model","@cf/openai/whisper-large-v3-turbo")
-            self.api_base_url = f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}/ai/run/"
+            if self.provider == "siliconflow":
+                self.api_base_url = "https://api.siliconflow.cn/v1/audio/transcriptions"
+                self.cloud_model = self.config.get_json("stt.cloud_model", "FunAudioLLM/SenseVoiceSmall")
+            elif self.provider == "cloudflare":
+                self.account_id = self.config.get_env("STT_ACCOUNT_ID")
+                self.cloudflare_model = self.config.get_json("stt.cloudflare_model", "@cf/openai/whisper-large-v3-turbo")
+                self.api_base_url = f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}/ai/run/"
+    
     def _init_client(self) -> whisper.Whisper:
         try:
             model = whisper.load_model(self.model_name, download_root=str(self.models_dir))
@@ -133,6 +139,9 @@ class STTClient:
         return audio_float32
 
     def _float32_to_wav_base64(self, audio_float32: np.ndarray) -> str:
+        return str(base64.b64encode(self._float32_to_wav_bytes(audio_float32)).decode("utf-8"))
+
+    def _float32_to_wav_bytes(self, audio_float32: np.ndarray) -> bytes:
         audio_int16 = (audio_float32 * 32767).astype(np.int16)
         buf = io.BytesIO()
         with wave.open(buf, 'wb') as wf:
@@ -140,8 +149,7 @@ class STTClient:
             wf.setsampwidth(self.p.get_sample_size(self.format))
             wf.setframerate(self.sample_rate)
             wf.writeframes(audio_int16.tobytes())
-        wav_bytes = buf.getvalue()
-        return str(base64.b64encode(wav_bytes).decode("utf-8"))
+        return buf.getvalue()
 
     def listen_and_transcribe(self) -> Optional[str]:
         """主入口:录音->转写->返回文本, 若未检测到有效语音或转写失败则返回 None"""
@@ -172,7 +180,8 @@ class STTClient:
             )   # type:ignore
             text = result["text"].strip()
             return text if text else None
-        else:   # 使用 Cloudflare API
+        
+        elif self.provider == "cloudflare":   # 使用 Cloudflare API
             headers = {"Authorization": f"Bearer {self.api_key}"}
             audio_base64 = self._float32_to_wav_base64(audio)
             response = (requests.post(
@@ -192,6 +201,17 @@ class STTClient:
                 return None
             text = response["result"]["text"].strip()
             return text if text else None
+        
+        elif self.provider == "siliconflow":    # 使用 SiliconFlow API
+            wav_bytes = self._float32_to_wav_bytes(audio)   
+            r = requests.post(
+                self.api_base_url,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                data={"model": self.cloud_model},
+                files={"file": ("audio.wav", wav_bytes, "audio/wav")},
+            ).json()
+            text = (r.get("text") or "").strip()
+            return text or None
 
     def __del__(self):
         """释放 PyAudio 资源"""
