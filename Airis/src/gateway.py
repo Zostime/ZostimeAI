@@ -540,8 +540,8 @@ class ProtocolRouter:
                         "content": text,
                         "reply": "maybe",
                         "ephemeral_context": False,
-                    },
-                    priority="high",
+                        "priority": "high"
+                    }
                 )
             except Exception as e:
                 ProtocolRouter.logger.error(f"voice STT emit error: {e}")

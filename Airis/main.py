@@ -95,7 +95,7 @@ class EventHandlers:
             "source": data['source'],
             "content": data['content'],
             "ephemeral_context": data['ephemeral_context'],
-            "priority": event['priority'],
+            "priority": data['priority'],
             "reply": data.get("reply", "maybe")
         }
         if data['type'] == "force_action":
@@ -116,11 +116,7 @@ class InterruptManager:
 
     def trigger(self):
         self.event.set()
-        EVENT_BUS.emit(
-            event_type="interrupt",
-            data=None,
-            priority="critical",
-        )
+        EVENT_BUS.emit(event_type="interrupt")
 
     def clear(self):
         self.event.clear()
@@ -169,8 +165,8 @@ class InterruptManager:
                 "content": user_input,
                 "reply": "maybe",
                 "ephemeral_context": False,
+                "priority": "high",
             },
-            priority="high"
         )
 
 class Agent:
@@ -769,15 +765,13 @@ async def game_message_handler(client_id, message):
             EVENT_BUS.emit(
                 event_type="input",
                 data={"type": "context", "source": speaker, "content": text,
-                    "ephemeral_context": False, "reply": "always"},
-                priority="high",
+                    "ephemeral_context": False, "reply": "always", "priority": "high"},
             )
         else:   # reply == "maybe"
             EVENT_BUS.emit(
                 event_type="input",
                 data={"type": "context", "source": speaker, "content": text,
-                    "ephemeral_context": False, "reply": "maybe"},
-                priority="low",
+                    "ephemeral_context": False, "reply": "maybe", "priority": "low"},
             )
 
     session = ProtocolRouter.Game.sessions.get(client_id)
@@ -809,8 +803,8 @@ async def game_message_handler(client_id, message):
                         "source": game,
                         "content": message,
                         "ephemeral_context": False,
-                    },
-                    priority="low",
+                        "priority": "low",
+                    }
                 )
             else:
                 # 直接添加进入背景信息 
@@ -853,9 +847,9 @@ async def game_message_handler(client_id, message):
                 "ephemeral_context": ephemeral_context,
                 "session_id": session.client_id,
                 "action_names": action_names,
-                "reply": reply
-            },
-            priority=priority
+                "reply": reply,
+                "priority": priority
+            }
         )  # 触发LLM
 
     elif command == "action/result":

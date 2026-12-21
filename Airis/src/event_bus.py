@@ -1,19 +1,11 @@
-from typing import Any, Literal
+from typing import Any
 import threading
 import queue
-import time
 
 class EventBus:
-    PRIORITY_MAP = {
-        "critical": 0,
-        "high": 1,
-        "medium": 2,
-        "low": 3,
-    }  # EVENT 优先级
-
     def __init__(self, logger):
         self.logger = logger
-        self._event_queue = queue.PriorityQueue()
+        self._event_queue = queue.Queue()
         threading.Thread(target=self._loop, daemon=True).start()
         self._handlers = {}
         self._lock = threading.Lock()
@@ -26,26 +18,17 @@ class EventBus:
 
     def emit(self,
              event_type: str,
-             data: Any = None,
-             priority: Literal["low", "medium", "high", "critical"] = "low"
+             data: Any = None
              ) -> None:
-        if priority not in self.PRIORITY_MAP:
-            raise ValueError(f"未定义的EVENT优先级: {priority}")
-
-        priority_val = self.PRIORITY_MAP[priority]
-        timestamp = time.time()
         event = {
-            "timestamp": timestamp,
-            "priority": priority,
             "type": event_type,
             "data": data
         }
-        # (优先级, 时间戳, event)
-        self._event_queue.put((priority_val, timestamp, event))
+        self._event_queue.put(event)
 
     def _loop(self):
         while True:
-            _, _, event = self._event_queue.get()
+            event = self._event_queue.get()
             if event is None:
                 break
 
