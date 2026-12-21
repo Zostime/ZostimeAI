@@ -20,9 +20,8 @@ from src.core.stt.client import STTClient
 from src.core.llm.client import LLMClient
 
 from src.gateway import ProtocolRouter
-from src.event_bus import EventBus
-from src.state import State
 from src.output import OutputManager
+from src.event_bus import EventBus
 
 # 配置
 USER = "Zostime"
@@ -73,7 +72,7 @@ class EventHandlers:
                 return
 
         INTERRUPT.clear()
-        STATE.agent.memory = AGENT.build_memory_context(
+        AGENT.memory = AGENT.build_memory_context(
             data['content'],
             source=(
                 data["source"]
@@ -81,14 +80,6 @@ class EventHandlers:
                 else None
             ),
         )
-
-        STATE.env.input = {
-            "type": data['type'],
-            "source": data['source'],
-            "content": data['content'],
-            "ephemeral_context": data['ephemeral_context'],
-            "timestamp": time.time()
-        }
 
         task = {
             "type": data['type'],
@@ -131,9 +122,9 @@ class InterruptManager:
             else:
                 keyboard.wait("ctrl+f1")
 
-            STATE.agent.pending_refeed = (
-                STATE.agent.current_tasks
-                if (not STATE.agent.idle and should_barge_in())
+            AGENT.pending_refeed = (
+                AGENT.current_tasks
+                if (not AGENT.idle and should_barge_in())
                 else None
             )
             self.trigger()
@@ -142,7 +133,6 @@ class InterruptManager:
 
     @staticmethod
     def handle_user_input():
-        STATE.env.is_speaking = True
         OUTPUT.write("stdout", "")
         if CONFIG.get_json("system.enabled_stt"):
             while True:
@@ -178,7 +168,24 @@ class Agent:
         self.llm_task_lock = threading.Lock()
 
         self.builtin_tools: set[str] = set()
-        
+
+        # State.Agent
+        self.memory = "无相关记忆"
+        self.idle = True
+        self.context_lock = threading.Lock()
+        self.unread_events = queue.Queue(
+            maxsize=CONFIG.get_json("system.max_unread_events")
+        )
+
+        self.pending_refeed = None
+
+        # 以下的状态更新为当前轮次
+        self.current_messages = None
+        self.current_tasks = None
+        self.has_called_tool = False
+        self.turn_reply = "maybe"
+
+        # thread start
         threading.Thread(target=self.input_dispatcher, daemon=True).start()
 
     def main(self, tasks):
@@ -188,12 +195,12 @@ class Agent:
             if isinstance(tasks, dict):
                 tasks = [tasks]
 
-            STATE.agent.idle = False
-            STATE.agent.current_tasks = tasks        
-            STATE.agent.has_called_tool = False     
+            self.idle = False
+            self.current_tasks = tasks
+            self.has_called_tool = False
 
-            with STATE.agent.context_lock:
-                context_events = list(STATE.agent.unread_events.queue)
+            with self.context_lock:
+                context_events = list(self.unread_events.queue)
             try:
                 messages = self.build_conversation_messages(tasks, context_events)
                 force_action_pending = any(
@@ -213,14 +220,14 @@ class Agent:
                     if task.get("type") == "force_action":
                         turn_reply = task.get("reply", "maybe")
                         break
-                STATE.agent.turn_reply = turn_reply 
+                self.turn_reply = turn_reply
 
                 while True:
                     tools, tool_map, tool_choice = self.collect_tools(
                         tasks, force_action_pending
                     )
-                    with STATE.agent.context_lock:
-                        STATE.agent.current_messages = [
+                    with self.context_lock:
+                        self.current_messages = [
                             message.copy() for message in messages
                         ]
                     result = self.stream_llm_response(messages, tools, tool_choice, tasks, reply=turn_reply)
@@ -242,7 +249,7 @@ class Agent:
                     tool_calls = result.get("tool_calls") or []
                     if not tool_calls:
                         break
-                    STATE.agent.has_called_tool = True 
+                    self.has_called_tool = True
                     self.append_assistant_tool_message(messages, result, tool_calls)
                     successful_sessions = self.execute_tool_calls(
                         tool_calls, tool_map, messages
@@ -272,24 +279,23 @@ class Agent:
                     f"处理 LLM 请求时发生未知错误: {error}", exc_info=True
                 )
             finally:
-                STATE.env.is_speaking = False
                 try:
-                    with STATE.agent.context_lock:
+                    with self.context_lock:
                         for _ in context_events:
-                            STATE.agent.unread_events.get_nowait()
-                            STATE.agent.unread_events.task_done()
+                            self.unread_events.get_nowait()
+                            self.unread_events.task_done()
                     TTS.finished()
                     TTS.player_idle.wait()
                 finally:
-                    STATE.agent.idle = True
+                    self.idle = True
 
     def input_dispatcher(self):
         """空闲时若有待处理输入直接唤醒Main LLM, 否则积累输入"""
         while True:
-            with STATE.agent.context_lock:
+            with self.context_lock:
                 pending_inputs = list(self.pending_inputs.queue)
 
-            if STATE.agent.idle and pending_inputs:
+            if self.idle and pending_inputs:
                 ProtocolRouter.Runtime.emit(
                     event="debug/info", data=f"triggle main LLM"
                 )
@@ -379,15 +385,15 @@ class Agent:
 
     def build_conversation_messages(self, tasks, context_events=None):
         if context_events is None:
-            with STATE.agent.context_lock:
-                context_events = list(STATE.agent.unread_events.queue)
+            with self.context_lock:
+                context_events = list(self.unread_events.queue)
 
         events_text = "\n".join(f"- {e}" for e in context_events) if context_events else "(无 context)"
         system_prompt = PROMPT.build(profile="main", context={
             "system.md": {},
             "personality.md": {},
             "memory.md": {
-                "memory": STATE.agent.memory,
+                "memory": self.memory,
             },
             "runtime_state.md": {
                 "current_time": datetime.datetime.now(),
@@ -703,9 +709,9 @@ def llm_worker():
             AGENT.main(tasks)
 
         else:
-            refeed = STATE.agent.pending_refeed
-            STATE.agent.pending_refeed = None
-            with STATE.agent.context_lock:
+            refeed = AGENT.pending_refeed
+            AGENT.pending_refeed = None
+            with AGENT.context_lock:
                 for t in (refeed or []):
                     AGENT.pending_inputs.put(t)   
                 AGENT.pending_inputs.put(task)    
@@ -716,9 +722,9 @@ def llm_worker():
                 )
 
 def should_barge_in() -> bool:
-    if STATE.agent.turn_reply == "never":
+    if AGENT.turn_reply == "never":
         result = False
-    elif STATE.agent.has_called_tool:   # 先前输入还未有工具调用
+    elif AGENT.has_called_tool:   # 先前输入还未有工具调用
         result = False
     elif TTS.first_audio_playback_time is None: # TTS还未播放
         result = True
@@ -726,8 +732,8 @@ def should_barge_in() -> bool:
         result = (time.time() - TTS.first_audio_playback_time) < CONFIG.get_json("system.barge_in_window")
     ProtocolRouter.Runtime.emit(
         event="debug/info",
-        data=f"[barge-in] decide={result} reply={STATE.agent.turn_reply} "
-             f"tool={STATE.agent.has_called_tool} tts_at={TTS.first_audio_playback_time}",
+        data=f"[barge-in] decide={result} reply={AGENT.turn_reply} "
+             f"tool={AGENT.has_called_tool} tts_at={TTS.first_audio_playback_time}",
     )
     return result
 
@@ -792,9 +798,8 @@ async def game_message_handler(client_id, message):
         message = data.get("message", "")
         silent = data.get("silent", False)
         context_event = f"来自{game}的msg:{message}"
-        agent_state = ProtocolRouter.state.agent
-        with agent_state.context_lock:
-            if not silent and TTS.player_idle.is_set() and STATE.agent.idle:
+        with AGENT.context_lock:
+            if not silent and TTS.player_idle.is_set() and AGENT.idle:
                 # 直接输入触发 Main LLM, 可能会回复此 context
                 ProtocolRouter.event_bus.emit(
                     event_type="input",
@@ -809,11 +814,11 @@ async def game_message_handler(client_id, message):
             else:
                 # 直接添加进入背景信息 
                 try:
-                    agent_state.unread_events.put_nowait(context_event)
+                    AGENT.unread_events.put_nowait(context_event)
                 except queue.Full:
-                    agent_state.unread_events.get_nowait()
-                    agent_state.unread_events.task_done()
-                    agent_state.unread_events.put_nowait(context_event)
+                    AGENT.unread_events.get_nowait()
+                    AGENT.unread_events.task_done()
+                    AGENT.unread_events.put_nowait(context_event)
 
         if message:
             MEMORY.add_memory(message, Agent.game_memory_id(game))
@@ -900,8 +905,8 @@ def runtime_message_handler(client_id, message):
             )
 
         if path == "prompts":
-            with STATE.agent.context_lock:
-                prompts = STATE.agent.current_messages
+            with AGENT.context_lock:
+                prompts = AGENT.current_messages
             _get_result(prompts)
         elif path == "system":
             process = psutil.Process(os.getpid())
@@ -939,10 +944,6 @@ if __name__ == '__main__':
         MEMORY = MemoryManager()
         PROMPT = PromptBuilder()
 
-        STATE = State()
-        STATE.agent.unread_events = queue.Queue(
-            maxsize=CONFIG.get_json("system.max_unread_events")
-        )
         EVENT_BUS = EventBus(LOGGER.logger)
         EVENT_BUS.on("input", EventHandlers.input_handler)
         EVENT_BUS.on("interrupt", EventHandlers.interrupt_handler)
@@ -951,8 +952,7 @@ if __name__ == '__main__':
         ProtocolRouter.setup(
             config=CONFIG,
             logger=LOGGER.logger,
-            state=STATE,
-            event_bus=EVENT_BUS,
+            event_bus=EVENT_BUS
         )
         ProtocolRouter.set_message_handler("game", game_message_handler)
         ProtocolRouter.set_message_handler("runtime", runtime_message_handler)

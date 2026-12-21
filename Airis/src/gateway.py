@@ -194,16 +194,14 @@ class ProtocolRouter:
     ws = None
     _initialized = False
     logger = None
-    state = None
     event_bus = None
 
     @classmethod
-    def setup(cls, *, config, logger, state, event_bus):
+    def setup(cls, *, config, logger, event_bus):
         if cls._initialized:
             return
 
         cls.logger = logger
-        cls.state = state
         cls.event_bus = event_bus
         cls.ws = WebSocketServer(config, logger)
 
