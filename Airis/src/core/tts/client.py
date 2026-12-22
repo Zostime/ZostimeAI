@@ -389,6 +389,7 @@ class TTSClient(ProviderCallbacks):
                 if self.stop_requested or not self.running:
                     continue
                 self.audio_queue.put(self.playback_end_marker)
+                self._voice_started = False  
                 continue
             if not text.strip():
                 continue
@@ -403,8 +404,6 @@ class TTSClient(ProviderCallbacks):
 
             with self._sentence_end_lock:
                 self._sentence_end_sent = False
-
-            self._voice_started = False
 
             try:
                 self.provider.synthesize(text)
@@ -456,6 +455,7 @@ class TTSClient(ProviderCallbacks):
             TTSClient.first_audio_playback_time = None 
         if was_active:
             self._emit_state("interrupt")
+        self._voice_started = False 
 
         if self.provider is not None:
             self.provider.stop()
