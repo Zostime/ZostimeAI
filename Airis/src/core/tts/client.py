@@ -259,7 +259,15 @@ class TTSClient(ProviderCallbacks):
                 self._finish_playback("end")
                 if self.interrupt_audio.is_set():
                     continue
-                break
+                try:
+                    with self._player_lock:
+                        self.player.close()
+                        self._build_player()
+                    self.logger.info("音频设备已重建(worker)")
+                except Exception as re_e:
+                    self.logger.error(f"重建播放设备失败: {re_e}")
+                    time.sleep(0.5)
+                continue
 
     @staticmethod
     def _find_ssml_tag_end(text: str, start: int):
