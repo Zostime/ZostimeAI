@@ -177,6 +177,7 @@ class Agent:
             maxsize=CONFIG.get_json("system.max_unread_events")
         )
 
+        self.pending_context = queue.Queue()    #直接注入进user_input或者触发main
         self.pending_refeed = None
 
         # 以下的状态更新为当前轮次
@@ -199,10 +200,9 @@ class Agent:
             self.current_tasks = tasks
             self.has_called_tool = False
 
-            with self.context_lock:
-                context_events = list(self.unread_events.queue)
             try:
-                messages = self.build_conversation_messages(tasks, context_events)
+                messages = self.build_conversation_messages(tasks)
+                unread_background = []
                 force_action_pending = any(
                     task.get("type") == "force_action" for task in tasks
                 )
@@ -223,6 +223,32 @@ class Agent:
                 self.turn_reply = turn_reply
 
                 while True:
+                    # 实时消费 context
+                    with self.context_lock:
+                        new_bg = []
+                        while not self.unread_events.empty():
+                            new_bg.append(self.unread_events.get_nowait())
+                        fresh = []
+                        while not self.pending_context.empty():
+                            fresh.append(self.pending_context.get_nowait())
+
+                    # silent=true: 实时刷新 system prompt
+                    if new_bg:
+                        unread_background.extend(new_bg)
+                        messages[0] = {
+                            "role": "system",
+                            "content": self.build_system_prompt(unread_background),
+                        }
+                    # silent=false: 实时注入 user input
+                    for game_name, msg in fresh:
+                        messages.append(
+                            {"role": "user", "name": game_name, "content": msg}
+                        )
+                        ProtocolRouter.Runtime.emit(
+                            event="debug/info",
+                            data=f"实时注入 context [{game_name}]: {msg}"
+                        )
+
                     tools, tool_map, tool_choice = self.collect_tools(
                         tasks, force_action_pending
                     )
@@ -280,10 +306,6 @@ class Agent:
                 )
             finally:
                 try:
-                    with self.context_lock:
-                        for _ in context_events:
-                            self.unread_events.get_nowait()
-                            self.unread_events.task_done()
                     TTS.finished()
                     TTS.player_idle.wait()
                 finally:
@@ -383,13 +405,12 @@ class Agent:
 
         return "\n".join(parts)
 
-    def build_conversation_messages(self, tasks, context_events=None):
-        if context_events is None:
-            with self.context_lock:
-                context_events = list(self.unread_events.queue)
-
-        events_text = "\n".join(f"- {e}" for e in context_events) if context_events else "(无 context)"
-        system_prompt = PROMPT.build(profile="main", context={
+    def build_system_prompt(self, unread_events):
+        events_text = (
+            "\n".join(f"- {e}" for e in unread_events)
+            if unread_events else "(无 context)"
+        )
+        return PROMPT.build(profile="main", context={
             "system.md": {},
             "personality.md": {},
             "memory.md": {
@@ -401,7 +422,8 @@ class Agent:
             }
         })
 
-        messages = [{"role": "system", "content": system_prompt}]
+    def build_conversation_messages(self, tasks):
+        messages = [{"role": "system", "content": self.build_system_prompt([])}]
         user_stm = MEMORY.search_stm(USER)
         assistant_stm = MEMORY.search_stm("Airis")
         user_stm = sorted(user_stm, key=lambda item: item.get("timestamp", 0))
@@ -800,7 +822,7 @@ async def game_message_handler(client_id, message):
         context_event = f"来自{game}的msg:{message}"
         with AGENT.context_lock:
             if not silent and TTS.player_idle.is_set() and AGENT.idle:
-                # 直接输入触发 Main LLM, 可能会回复此 context
+                # idle -> 触发 Main
                 ProtocolRouter.event_bus.emit(
                     event_type="input",
                     data={
@@ -811,14 +833,17 @@ async def game_message_handler(client_id, message):
                         "priority": "low",
                     }
                 )
-            else:
-                # 直接添加进入背景信息 
+            elif silent:
+                # 背景 -> realtime prompt
                 try:
                     AGENT.unread_events.put_nowait(context_event)
                 except queue.Full:
                     AGENT.unread_events.get_nowait()
                     AGENT.unread_events.task_done()
                     AGENT.unread_events.put_nowait(context_event)
+            else:
+                # 工具链中|正在说话 -> 实时注入 user input
+                AGENT.pending_context.put_nowait((game, message))
 
         if message:
             MEMORY.add_memory(message, Agent.game_memory_id(game))
